@@ -34,7 +34,7 @@ async function init() {
     try {
       const u = new URL(tab.url);
       const room = u.searchParams.get('room');
-      if (room && (u.hostname.includes('trycloudflare.com') || u.hostname === 'localhost')) {
+      if (room && ((tab.title || '').includes('TwoGether') || u.hostname === 'localhost' || u.hostname === '127.0.0.1')) {
         serverInput.value = u.origin;
         roomInput.value = room.toUpperCase();
         break;
