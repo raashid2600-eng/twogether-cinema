@@ -1,0 +1,83 @@
+body {
+  margin: 0;
+  width: 310px;
+  background: #0d0914;
+  color: #f7f4fb;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.brand {
+  font-weight: 800;
+  font-size: 16px;
+  color: #f472b6;
+}
+
+.sub {
+  margin: 0 0 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #a69bb8;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+input {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #171122;
+  color: #fff;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+button {
+  flex: 1;
+  border: none;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, #f472b6, #fb923c);
+  color: #140912;
+}
+
+.btn-ghost {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f7f4fb;
+}
+
+.hidden {
+  display: none;
+}
+
+.status {
+  font-size: 12px;
+  color: #a69bb8;
+  text-align: center;
+  padding-top: 4px;
+}

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>TwoGether Sync</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="card">
+    <div class="brand">♥ TwoGether OTT Sync</div>
+    <p class="sub">Sync Netflix, Prime Video, Disney+, Hotstar, or YouTube with your watch-party room.</p>
+
+    <label>
+      <span>Server URL</span>
+      <input id="serverInput" type="url" placeholder="https://....trycloudflare.com" />
+    </label>
+
+    <label>
+      <span>Room Code</span>
+      <input id="roomInput" type="text" maxlength="16" placeholder="MOON42" />
+    </label>
+
+    <label>
+      <span>Your Name</span>
+      <input id="nameInput" type="text" maxlength="24" placeholder="Raashid" />
+    </label>
+
+    <div class="actions">
+      <button id="connectBtn" class="btn-primary">Connect &amp; Sync This Tab</button>
+      <button id="disconnectBtn" class="btn-ghost hidden">Disconnect</button>
+    </div>
+
+    <div id="statusBox" class="status">Not connected</div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

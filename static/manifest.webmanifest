@@ -1,0 +1,25 @@
+{
+  "name": "TwoGether — Private Cinema & Watch Party",
+  "short_name": "TwoGether",
+  "description": "Watch movies together in perfect sync with live voice, video cam, chat, and reactions.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#07060b",
+  "theme_color": "#07060b",
+  "icons": [
+    {
+      "src": "/static/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
