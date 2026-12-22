@@ -1051,8 +1051,32 @@
       movieVideo.removeEventListener('error', onError);
     };
 
+    const failAudioOnly = () => {
+      if (seq !== state.loadSeq || settled) return;
+      settled = true;
+      cleanup();
+      movieVideo.pause();
+      movieVideo.removeAttribute('src');
+      movieVideo.load();
+      setSyncBadge('adjusting', 'Video codec unsupported');
+      localFileLabel.textContent = `⚠️ Audio-only: ${displayName}`;
+      if (state.cloudHosted) {
+        showVideoError(
+          `<strong>"${displayName}" uses 10-bit HEVC (x265), which browsers cannot display directly (audio-only).</strong><br/>` +
+          `To watch this file: play it in <strong>VLC / Media Player</strong> and click <strong>Stream Screen</strong>, or run your local server (<code>Start Movie Night.bat</code>) and use <strong>Open Movie on Host PC</strong>.`
+        );
+      } else {
+        showVideoError(
+          `<strong>"${displayName}" uses 10-bit HEVC (x265), which browsers cannot display directly via Local File (audio-only).</strong><br/>` +
+          `Click <strong>Open Movie on Host PC</strong> above instead—it transcodes 10-bit HEVC to full HD video + subtitles automatically!`
+        );
+      }
+      showToast('10-bit HEVC video is not supported directly by browsers');
+    };
+
     const onMeta = () => {
       if (seq !== state.loadSeq || settled) return;
+      if (movieVideo.videoWidth === 0) return;
       settled = true;
       cleanup();
       state.mediaLoaded = true;
@@ -1064,6 +1088,10 @@
 
     const onCanPlay = () => {
       if (seq !== state.loadSeq || settled) return;
+      if (movieVideo.videoWidth === 0) {
+        failAudioOnly();
+        return;
+      }
       onMeta();
     };
 
