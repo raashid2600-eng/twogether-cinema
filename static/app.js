@@ -24,6 +24,16 @@
 
   const hostPickBtn = document.getElementById('hostPickBtn');
   const hostPickHeroBtn = document.getElementById('hostPickHeroBtn');
+  const hostConvertBtn = document.getElementById('hostConvertBtn');
+  const hostConvertTopBtn = document.getElementById('hostConvertTopBtn');
+  const convertProgressBox = document.getElementById('convertProgressBox');
+  const convertProgressLabel = document.getElementById('convertProgressLabel');
+  const convertProgressPct = document.getElementById('convertProgressPct');
+  const convertProgressFill = document.getElementById('convertProgressFill');
+  const convertModal = document.getElementById('convertModal');
+  const closeConvertModalBtn = document.getElementById('closeConvertModalBtn');
+  const uploadConvertBtn = document.getElementById('uploadConvertBtn');
+  const convertFileInput = document.getElementById('convertFileInput');
   const pickMovieTopBtn = document.getElementById('pickMovieTopBtn');
   const pickMovieHeroBtn = document.getElementById('pickMovieHeroBtn');
   const ottSyncBtn = document.getElementById('ottSyncBtn');
@@ -147,6 +157,7 @@
     ytApiPromise: null,
     cloudHosted: false,
     deferredInstallPrompt: null,
+    pendingUploadFile: null,
   };
 
   if ('serviceWorker' in navigator) {
@@ -412,6 +423,65 @@
         if (msg.stream) {
           addSystemMessage(`${msg.actorName || 'Host'} loaded ${msg.stream.name} ♥`);
           loadHostHlsStream(msg.stream, msg.playback);
+        }
+        break;
+      }
+
+      case 'open_convert_modal': {
+        convertModal.classList.remove('hidden');
+        break;
+      }
+
+      case 'upload_ready': {
+        if (state.pendingUploadFile) {
+          const f = state.pendingUploadFile;
+          state.pendingUploadFile = null;
+          streamUploadForConversion(f);
+        }
+        break;
+      }
+
+      case 'convert_progress': {
+        if (msg.status === 'picking') {
+          showToast('Select the movie to convert on Host PC');
+        } else if (msg.status === 'cancelled') {
+          convertProgressBox.classList.add('hidden');
+        } else if (msg.status === 'converting') {
+          emptyStage.classList.remove('hidden');
+          clearVideoError();
+          convertProgressBox.classList.remove('hidden');
+          const pct = Math.min(100, Math.max(0, msg.percent || 0));
+          convertProgressLabel.textContent = `Converting ${msg.fileName} → ${msg.outputName}`;
+          convertProgressPct.textContent = `${pct}%`;
+          convertProgressFill.style.width = `${pct}%`;
+          setSyncBadge('adjusting', `Converting ${pct}%…`);
+        }
+        break;
+      }
+
+      case 'convert_error': {
+        state.pendingUploadFile = null;
+        convertProgressBox.classList.add('hidden');
+        showVideoError(`<strong>Conversion error:</strong><br/>${msg.message || 'Unknown error'}`);
+        setSyncBadge('adjusting', 'Convert failed');
+        break;
+      }
+
+      case 'convert_complete': {
+        convertProgressBox.classList.add('hidden');
+        const dlHtml = msg.downloadUrl
+          ? ` — <a href="${msg.downloadUrl}" download style="color:#fda4af">Download MP4</a>`
+          : '';
+        addSystemMessage(
+          `${msg.actorName || 'Host'} converted ${msg.fileName} to universal MP4 (${msg.outputName}) ✓`
+        );
+        showToast(`Converted to ${msg.outputName}! Playing now…`);
+        if (msg.stream) {
+          loadHostHlsStream(msg.stream, msg.playback);
+        }
+        if (dlHtml) {
+          subFileLabel.innerHTML = `<a href="${msg.downloadUrl}" download style="color:#fda4af;text-decoration:none">⬇ Save MP4</a>`;
+          subFileLabel.classList.remove('hidden');
         }
         break;
       }
@@ -1060,18 +1130,14 @@
       movieVideo.load();
       setSyncBadge('adjusting', 'Video codec unsupported');
       localFileLabel.textContent = `⚠️ Audio-only: ${displayName}`;
-      if (state.cloudHosted) {
-        showVideoError(
-          `<strong>"${displayName}" uses 10-bit HEVC (x265), which browsers cannot display directly (audio-only).</strong><br/>` +
-          `To watch this file: play it in <strong>VLC / Media Player</strong> and click <strong>Stream Screen</strong>, or run your local server (<code>Start Movie Night.bat</code>) and use <strong>Open Movie on Host PC</strong>.`
-        );
-      } else {
-        showVideoError(
-          `<strong>"${displayName}" uses 10-bit HEVC (x265), which browsers cannot display directly via Local File (audio-only).</strong><br/>` +
-          `Click <strong>Open Movie on Host PC</strong> above instead—it transcodes 10-bit HEVC to full HD video + subtitles automatically!`
-        );
-      }
-      showToast('10-bit HEVC video is not supported directly by browsers');
+      showVideoError(
+        `<strong>"${displayName}" uses 10-bit HEVC (x265), which browsers cannot display directly via Local File.</strong>` +
+        `<div class="error-actions">` +
+        `<button type="button" class="btn btn-primary btn-xs" data-err-act="convert">⚡ Convert to Universal .MP4</button>` +
+        (state.cloudHosted ? '' : `<button type="button" class="btn btn-soft btn-xs" data-err-act="stream">▶ Stream Live Now</button>`) +
+        `</div>`
+      );
+      showToast('Incompatible codec — click Convert to MP4');
     };
 
     const onMeta = () => {
@@ -1106,14 +1172,16 @@
 
       if (errCode === 4 || ext === 'mkv' || ext === 'avi' || ext === 'wmv' || ext === 'flv') {
         showVideoError(
-          `<strong>Couldn't decode "${displayName}" directly in the browser.</strong><br/>` +
-          `10-bit HEVC / .${ext} files must be streamed through the Host transcoder.<br/>` +
-          `Click <strong>🎞️ Open Any Movie on Host PC (MKV / MP4)</strong> above and select that file—it will play directly here for both of you!`
+          `<strong>Couldn't decode "${displayName}" directly in the browser.</strong>` +
+          `<div class="error-actions">` +
+          `<button type="button" class="btn btn-primary btn-xs" data-err-act="convert">⚡ Convert to Universal .MP4</button>` +
+          (state.cloudHosted ? '' : `<button type="button" class="btn btn-soft btn-xs" data-err-act="stream">▶ Stream Live Now</button>`) +
+          `</div>`
         );
       } else {
         showVideoError(
           `<strong>Couldn't load "${displayName}" (error code ${errCode || 'unknown'}).</strong><br/>` +
-          `Try another <code>.mp4</code>/<code>.webm</code> file, or play it in VLC and click <strong>📺 Stream VLC / Screen</strong>.`
+          `Try converting it with <strong>Convert to MP4</strong> or play in VLC and click <strong>Stream Screen</strong>.`
         );
       }
       showToast('Browser could not decode that movie format');
@@ -1164,6 +1232,87 @@
       url,
       kind: 'video',
       title: name,
+    });
+  });
+
+  async function streamUploadForConversion(file) {
+    if (!file || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    convertModal.classList.add('hidden');
+    emptyStage.classList.remove('hidden');
+    clearVideoError();
+    convertProgressBox.classList.remove('hidden');
+    convertProgressLabel.textContent = `Uploading ${file.name}…`;
+    convertProgressPct.textContent = '0%';
+    convertProgressFill.style.width = '0%';
+    setSyncBadge('adjusting', 'Uploading to converter…');
+
+    const chunkSize = 256 * 1024;
+    let offset = 0;
+    while (offset < file.size) {
+      if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+        showVideoError('Upload interrupted — connection lost.');
+        convertProgressBox.classList.add('hidden');
+        return;
+      }
+      while (state.ws.bufferedAmount > 2 * 1024 * 1024) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      const slice = file.slice(offset, Math.min(offset + chunkSize, file.size));
+      const buf = await slice.arrayBuffer();
+      state.ws.send(buf);
+      offset += slice.size;
+      const pct = Math.min(100, Math.round((offset / file.size) * 100));
+      convertProgressPct.textContent = `${pct}%`;
+      convertProgressFill.style.width = `${pct}%`;
+    }
+
+    convertProgressLabel.textContent = `Starting server conversion for ${file.name}…`;
+    convertProgressPct.textContent = '0%';
+    convertProgressFill.style.width = '0%';
+    sendWs({ type: 'upload_convert_finish' });
+  }
+
+  function triggerConvertFlow() {
+    if (state.cloudHosted) {
+      convertModal.classList.remove('hidden');
+    } else {
+      sendWs({ type: 'host_convert' });
+    }
+  }
+
+  videoErrorBox.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-err-act]')?.getAttribute('data-err-act');
+    if (act === 'stream') sendWs({ type: 'host_pick' });
+    if (act === 'convert') triggerConvertFlow();
+  });
+
+  [hostConvertBtn, hostConvertTopBtn].forEach((btn) =>
+    btn.addEventListener('click', triggerConvertFlow)
+  );
+
+  closeConvertModalBtn.addEventListener('click', () => convertModal.classList.add('hidden'));
+  convertModal.addEventListener('click', (e) => {
+    if (e.target === convertModal) convertModal.classList.add('hidden');
+  });
+
+  uploadConvertBtn.addEventListener('click', () => convertFileInput.click());
+  convertFileInput.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    convertFileInput.value = '';
+    if (!file) return;
+    if (file.size > 450 * 1024 * 1024) {
+      convertModal.classList.add('hidden');
+      showVideoError(
+        `<strong>"${file.name}" is ${(file.size / (1024 * 1024)).toFixed(0)} MB (over the 450 MB online upload limit).</strong><br/>` +
+        `Click <strong>Download .ZIP ↓</strong> in <strong>Convert MP4</strong> to convert full 1–4 GB movies right on your PC in ~3 minutes!`
+      );
+      return;
+    }
+    state.pendingUploadFile = file;
+    sendWs({
+      type: 'upload_convert_start',
+      fileName: file.name,
+      fileSize: file.size,
     });
   });
 

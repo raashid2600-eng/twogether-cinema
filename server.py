@@ -36,6 +36,7 @@ STREAM_ROOT.mkdir(parents=True, exist_ok=True)
 
 ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 MAX_CHAT_HISTORY = 60
+MAX_CLOUD_UPLOAD_BYTES = 450 * 1024 * 1024
 
 
 def find_binary(name: str) -> str | None:
@@ -180,6 +181,8 @@ class Room:
     chat_history: list[dict[str, Any]] = field(default_factory=list)
     host_stream: HostStream | None = None
     shared_url: dict[str, Any] | None = None
+    converted_files: dict[str, Path] = field(default_factory=dict)
+    convert_task: asyncio.Task | None = None
     picking_file: bool = False
     created_at: int = field(default_factory=now_ms)
 
@@ -423,6 +426,199 @@ async def start_host_stream(room: Room, file_path: Path) -> HostStream:
     return hs
 
 
+async def convert_movie_task(
+    room: Room,
+    src_path: Path,
+    actor_name: str,
+    delete_src: bool = False,
+) -> None:
+    """Convert any MKV/10-bit HEVC/AVI movie to universal 8-bit H.264/AAC .mp4."""
+    if not FFMPEG_BIN or not src_path.is_file():
+        await broadcast_room(
+            room,
+            {"type": "convert_error", "message": "ffmpeg or source file not found."},
+        )
+        return
+
+    out_path = src_path.with_name(f"{src_path.stem}.browser.mp4")
+    if out_path == src_path:
+        out_path = src_path.with_name(f"{src_path.stem}_converted.mp4")
+
+    probe = await asyncio.to_thread(probe_media_sync, src_path)
+    streams = probe.get("streams", [])
+    fmt = probe.get("format", {})
+    duration: float | None = None
+    try:
+        if fmt.get("duration"):
+            duration = float(fmt["duration"])
+    except (ValueError, TypeError):
+        pass
+
+    v_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    s_stream = next(
+        (
+            s for s in streams
+            if s.get("codec_type") == "subtitle"
+            and s.get("codec_name") in ("subrip", "srt", "ass", "ssa", "webvtt", "mov_text")
+        ),
+        None,
+    )
+
+    can_copy_video = (
+        v_stream is not None
+        and v_stream.get("codec_name") == "h264"
+        and v_stream.get("pix_fmt") in ("yuv420p", "yuvj420p")
+    )
+    can_copy_audio = (
+        a_stream is not None
+        and a_stream.get("codec_name") == "aac"
+        and int(a_stream.get("channels") or 2) <= 2
+    )
+
+    video_args = (
+        ["-c:v", "copy"]
+        if can_copy_video
+        else ["-vf", "format=yuv420p", *H264_ENCODER_ARGS, "-maxrate", "3200k", "-bufsize", "6400k"]
+    )
+    audio_args = (
+        ["-c:a", "copy"]
+        if can_copy_audio
+        else (["-c:a", "aac", "-b:a", "160k", "-ac", "2"] if a_stream is not None else ["-an"])
+    )
+
+    cmd = [
+        FFMPEG_BIN,
+        "-y",
+        "-hide_banner",
+        "-loglevel", "warning",
+        "-probesize", "5000000",
+        "-analyzeduration", "5000000",
+        "-i", str(src_path),
+        "-map", "0:v:0",
+        *(["-map", "0:a:0"] if a_stream is not None else []),
+        *video_args,
+        *audio_args,
+        "-movflags", "+faststart",
+        "-progress", "pipe:1",
+        "-nostats",
+        str(out_path),
+    ]
+
+    await broadcast_room(
+        room,
+        {
+            "type": "convert_progress",
+            "status": "converting",
+            "fileName": src_path.name,
+            "outputName": out_path.name,
+            "percent": 0,
+        },
+    )
+
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        stdin=asyncio.subprocess.DEVNULL,
+    )
+
+    last_emit = 0.0
+    try:
+        assert proc.stdout is not None
+        while True:
+            line_bytes = await proc.stdout.readline()
+            if not line_bytes:
+                break
+            line = line_bytes.decode("utf-8", errors="replace").strip()
+            if line.startswith("out_time_us=") and duration and duration > 0:
+                try:
+                    us = int(line.split("=", 1)[1])
+                    pct = min(99, max(0, int((us / 1_000_000.0 / duration) * 100)))
+                    now = time.monotonic()
+                    if now - last_emit >= 0.8:
+                        last_emit = now
+                        await broadcast_room(
+                            room,
+                            {
+                                "type": "convert_progress",
+                                "status": "converting",
+                                "fileName": src_path.name,
+                                "outputName": out_path.name,
+                                "percent": pct,
+                            },
+                        )
+                except ValueError:
+                    pass
+
+        rc = await proc.wait()
+        if rc != 0 or not out_path.is_file():
+            err_tail = ""
+            if proc.stderr:
+                err_tail = (await proc.stderr.read()).decode("utf-8", errors="replace")[-300:]
+            await broadcast_room(
+                room,
+                {"type": "convert_error", "message": f"Conversion failed: {err_tail or 'ffmpeg error'}"},
+            )
+            return
+
+        if s_stream is not None:
+            try:
+                sub_out = out_path.with_suffix(".vtt")
+                await asyncio.to_thread(
+                    subprocess.run,
+                    [
+                        FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
+                        "-i", str(src_path), "-map", f"0:{s_stream['index']}",
+                        "-f", "webvtt", str(sub_out),
+                    ],
+                    timeout=60,
+                )
+            except Exception:
+                pass
+
+        if delete_src:
+            try:
+                src_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+        file_id = secrets.token_hex(6)
+        room.converted_files[file_id] = out_path
+
+        hs = await start_host_stream(room, out_path)
+        room.shared_url = None
+        ts = now_ms()
+        room.playback = PlaybackState(
+            is_playing=False,
+            position=0.0,
+            playback_rate=1.0,
+            updated_at=ts,
+            updated_by=room.host_id,
+        )
+        await broadcast_room(
+            room,
+            {
+                "type": "convert_complete",
+                "fileName": src_path.name,
+                "outputName": out_path.name,
+                "downloadUrl": f"/converted/{file_id}/{out_path.name}",
+                "stream": hs.to_dict(),
+                "playback": room.playback.to_dict(),
+                "actorName": actor_name,
+            },
+        )
+    except asyncio.CancelledError:
+        if proc.returncode is None:
+            proc.terminate()
+        raise
+    except Exception as exc:
+        await broadcast_room(
+            room,
+            {"type": "convert_error", "message": str(exc)},
+        )
+
+
 async def safe_send(ws: ServerConnection, payload: dict[str, Any]) -> bool:
     try:
         await ws.send(json.dumps(payload))
@@ -476,9 +672,44 @@ def room_snapshot(room: Room, you: Client) -> dict[str, Any]:
 async def handle_ws(ws: ServerConnection) -> None:
     current_room: Room | None = None
     current_client: Client | None = None
+    upload_fh = None
+    upload_path: Path | None = None
+    upload_written = 0
+
+    def close_upload(delete_file: bool = False) -> None:
+        nonlocal upload_fh, upload_path, upload_written
+        if upload_fh is not None:
+            try:
+                upload_fh.close()
+            except Exception:
+                pass
+            upload_fh = None
+        if delete_file and upload_path is not None:
+            try:
+                upload_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            upload_path = None
+        upload_written = 0
 
     try:
         async for raw in ws:
+            if isinstance(raw, (bytes, bytearray)):
+                if upload_fh is not None:
+                    if upload_written + len(raw) > MAX_CLOUD_UPLOAD_BYTES:
+                        close_upload(delete_file=True)
+                        await safe_send(
+                            ws,
+                            {
+                                "type": "convert_error",
+                                "message": "File exceeds 450 MB online upload limit. Use the 1-Click PC Converter (.zip) for full 1–4 GB movies!",
+                            },
+                        )
+                        continue
+                    upload_fh.write(raw)
+                    upload_written += len(raw)
+                continue
+
             try:
                 data = json.loads(raw)
             except json.JSONDecodeError:
@@ -607,6 +838,77 @@ async def handle_ws(ws: ServerConnection) -> None:
                             "message": str(exc),
                         },
                     )
+
+            elif msg_type == "host_convert":
+                if is_cloud_hosted():
+                    await safe_send(ws, {"type": "open_convert_modal"})
+                    continue
+                if not FFMPEG_BIN:
+                    await safe_send(
+                        ws,
+                        {"type": "convert_error", "message": "ffmpeg is not installed on the server."},
+                    )
+                    continue
+                if current_room.picking_file:
+                    continue
+                if current_room.convert_task and not current_room.convert_task.done():
+                    await safe_send(
+                        ws,
+                        {"type": "convert_error", "message": "A conversion is already running."},
+                    )
+                    continue
+
+                current_room.picking_file = True
+                await safe_send(ws, {"type": "convert_progress", "status": "picking"})
+                try:
+                    selected = await asyncio.to_thread(pick_file_dialog_sync)
+                finally:
+                    current_room.picking_file = False
+
+                if not selected:
+                    await safe_send(ws, {"type": "convert_progress", "status": "cancelled"})
+                    continue
+
+                current_room.convert_task = asyncio.create_task(
+                    convert_movie_task(current_room, Path(selected), current_client.name, delete_src=False)
+                )
+
+            elif msg_type == "upload_convert_start":
+                if not FFMPEG_BIN:
+                    await safe_send(ws, {"type": "convert_error", "message": "ffmpeg is not installed on this server."})
+                    continue
+                if current_room.convert_task and not current_room.convert_task.done():
+                    await safe_send(ws, {"type": "convert_error", "message": "Another conversion is already running."})
+                    continue
+                size = data.get("fileSize") or 0
+                if isinstance(size, int) and size > MAX_CLOUD_UPLOAD_BYTES:
+                    await safe_send(
+                        ws,
+                        {
+                            "type": "convert_error",
+                            "message": "File is over 450 MB. For full 1–4 GB movies, download the 1-Click GPU Converter (.zip) in the Convert MP4 popup—it converts in ~3 minutes with zero upload!",
+                        },
+                    )
+                    continue
+                close_upload(delete_file=True)
+                raw_name = Path(str(data.get("fileName") or "video.mkv")).name
+                safe_name = "".join(c if c.isalnum() or c in "._-" else "_" for c in raw_name)[:90] or "video.mkv"
+                up_dir = STREAM_ROOT / f"up_{secrets.token_hex(5)}"
+                up_dir.mkdir(parents=True, exist_ok=True)
+                upload_path = up_dir / safe_name
+                upload_fh = open(upload_path, "wb")
+                upload_written = 0
+                await safe_send(ws, {"type": "upload_ready"})
+
+            elif msg_type == "upload_convert_finish":
+                if upload_fh is None or upload_path is None:
+                    continue
+                target_path = upload_path
+                close_upload(delete_file=False)
+                upload_path = None
+                current_room.convert_task = asyncio.create_task(
+                    convert_movie_task(current_room, target_path, current_client.name, delete_src=True)
+                )
 
             elif msg_type == "set_url_media":
                 raw_url = str(data.get("url") or "").strip()[:1000]
@@ -773,6 +1075,7 @@ async def handle_ws(ws: ServerConnection) -> None:
     except ConnectionClosed:
         pass
     finally:
+        close_upload(delete_file=True)
         if current_room and current_client:
             await remove_client(current_room, current_client)
 
@@ -782,6 +1085,11 @@ async def remove_client(room: Room, client: Client) -> None:
         return
     del room.clients[client.client_id]
     if not room.clients:
+        if room.convert_task and not room.convert_task.done():
+            room.convert_task.cancel()
+        for fpath in room.converted_files.values():
+            if str(fpath).startswith(str(STREAM_ROOT)):
+                shutil.rmtree(fpath.parent, ignore_errors=True)
         stop_host_stream(room)
         rooms.pop(room.code, None)
         return
@@ -917,6 +1225,76 @@ async def process_request(connection: ServerConnection, request: Request) -> Res
             ]
         )
         return Response(200, "OK", headers, zip_bytes)
+
+    if path == "/converter.zip":
+        bat = BASE_DIR / "Convert Movie for Browser.bat"
+        ps1 = BASE_DIR / "convert_movie.ps1"
+        if not bat.is_file() or not ps1.is_file():
+            return build_http_response(404, "Not Found", b"Converter not found", "text/plain; charset=utf-8")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.write(bat, bat.name)
+            zf.write(ps1, ps1.name)
+        zip_bytes = buf.getvalue()
+        headers = Headers(
+            [
+                ("Content-Type", "application/zip"),
+                ("Content-Length", str(len(zip_bytes))),
+                ("Content-Disposition", 'attachment; filename="twogether-movie-converter.zip"'),
+                ("Cache-Control", "no-cache"),
+            ]
+        )
+        return Response(200, "OK", headers, zip_bytes)
+
+    if path.startswith("/converted/"):
+        parts = path[len("/converted/"):].split("/", 1)
+        file_id = parts[0] if parts else ""
+        target_file = None
+        for rm in rooms.values():
+            if file_id in rm.converted_files:
+                target_file = rm.converted_files[file_id]
+                break
+        if not target_file or not target_file.is_file():
+            return build_http_response(404, "Not Found", b"Not Found", "text/plain; charset=utf-8")
+
+        total = target_file.stat().st_size
+        range_hdr = request.headers.get("Range")
+        chunk_max = 2 * 1024 * 1024
+        start = 0
+        end = min(total - 1, chunk_max - 1)
+        status_code = 200
+        reason = "OK"
+        if range_hdr and range_hdr.startswith("bytes="):
+            spec = range_hdr[len("bytes="):].split(",")[0].strip()
+            s_str, _, e_str = spec.partition("-")
+            if s_str.isdigit():
+                start = min(int(s_str), max(0, total - 1))
+            if e_str.isdigit():
+                end = min(int(e_str), total - 1, start + chunk_max - 1)
+            else:
+                end = min(total - 1, start + chunk_max - 1)
+            status_code = 206
+            reason = "Partial Content"
+        elif total > chunk_max:
+            status_code = 206
+            reason = "Partial Content"
+
+        length = max(0, end - start + 1)
+        with target_file.open("rb") as fh:
+            fh.seek(start)
+            data = fh.read(length)
+
+        headers = Headers(
+            [
+                ("Content-Type", "video/mp4"),
+                ("Content-Length", str(len(data))),
+                ("Accept-Ranges", "bytes"),
+                ("Content-Range", f"bytes {start}-{start + len(data) - 1}/{total}"),
+                ("Content-Disposition", f'inline; filename="{target_file.name}"'),
+                ("Cache-Control", "no-cache"),
+            ]
+        )
+        return Response(status_code, reason, headers, data)
 
     if path.startswith("/streams/"):
         rel = path[len("/streams/"):]

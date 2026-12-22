@@ -176,6 +176,11 @@
           <span>Local</span>
         </button>
 
+        <button id="hostConvertTopBtn" class="btn btn-soft" title="Convert MKV / 10-bit x265 to universal browser MP4">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          <span>Convert MP4</span>
+        </button>
+
         <button id="ottSyncBtn" class="btn btn-soft" title="Watch Netflix, Prime Video, Disney+ &amp; Hotstar together">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
           <span>Streaming</span>
@@ -262,11 +267,17 @@
                 <span class="hero-source-cta">Select File →</span>
               </button>
 
-              <div class="secondary-sources">
+              <div class="secondary-sources four-col">
                 <button id="pickMovieHeroBtn" class="source-tile">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M13 2v7h7"/></svg>
                   <strong>Local File Sync</strong>
                   <span>Both pick MP4 / WebM</span>
+                </button>
+
+                <button id="hostConvertBtn" class="source-tile">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                  <strong>Convert to MP4</strong>
+                  <span>Fix 10-bit x265 / MKV</span>
                 </button>
 
                 <button id="shareScreenHeroBtn" class="source-tile">
@@ -280,6 +291,16 @@
                   <strong>Load Subtitles</strong>
                   <span>Add .SRT or .VTT track</span>
                 </button>
+              </div>
+
+              <div id="convertProgressBox" class="convert-progress-box hidden">
+                <div class="convert-progress-top">
+                  <span id="convertProgressLabel">Converting movie…</span>
+                  <strong id="convertProgressPct">0%</strong>
+                </div>
+                <div class="convert-bar-track">
+                  <div id="convertProgressFill" class="convert-bar-fill" style="width: 0%"></div>
+                </div>
               </div>
 
               <div id="videoErrorBox" class="video-error-box hidden"></div>
@@ -427,8 +448,47 @@
     </div>
   </div>
 
+  <!-- Video Converter Modal (Cloud Mode) -->
+  <div id="convertModal" class="ott-modal hidden" role="dialog" aria-modal="true">
+    <div class="ott-card">
+      <div class="ott-header">
+        <div>
+          <span class="card-eyebrow">VIDEO CONVERTER</span>
+          <h3>Convert MKV / 10-bit x265 to Browser MP4</h3>
+        </div>
+        <button id="closeConvertModalBtn" class="btn btn-ghost btn-xs">✕</button>
+      </div>
+      <p class="ott-desc">
+        Browsers cannot play 10-bit HEVC (<code>x265</code>) or <code>.mkv</code>/<code>.avi</code> files natively. Pick how you want to convert your file:
+      </p>
+
+      <div class="ott-options">
+        <div class="ott-option featured">
+          <div class="ott-option-info">
+            <strong>Online Cloud Converter <span class="ott-tag">Up to 450 MB</span></strong>
+            <span>Upload an episode or clip directly here—our server converts it to H.264 MP4 and plays it for both of you.</span>
+          </div>
+          <button id="uploadConvertBtn" type="button" class="btn btn-primary btn-xs">Select File</button>
+        </div>
+
+        <div class="ott-option">
+          <div class="ott-option-info">
+            <strong>1-Click Windows GPU Converter <span class="ott-tag">Full 1–5 GB Movies</span></strong>
+            <span>Converts huge 2-hour 10-bit movies right on your PC in ~3 minutes (zero upload wait), ready for Local File Sync.</span>
+          </div>
+          <a href="/converter.zip" class="btn btn-soft btn-xs" download>Download .ZIP ↓</a>
+        </div>
+      </div>
+
+      <div class="ott-footer">
+        <span>Tip: For instant playback of any movie without converting, open it in VLC and click <strong>Share Screen</strong>.</span>
+      </div>
+    </div>
+  </div>
+
   <!-- Hidden file inputs -->
   <input id="movieFileInput" type="file" accept="video/*,.mp4,.webm,.mov,.m4v,.mkv,.avi,.ogv,.ts,.wmv,.flv" class="hidden" />
+  <input id="convertFileInput" type="file" accept="video/*,.mp4,.webm,.mov,.m4v,.mkv,.avi,.ogv,.ts,.wmv,.flv" class="hidden" />
   <input id="subFileInput" type="file" accept=".vtt,.srt" class="hidden" />
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
