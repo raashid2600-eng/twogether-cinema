@@ -732,10 +732,9 @@
     suppressLocal(650);
 
     const dur = getPlayerDuration();
-    if (Math.abs(getPlayerTime() - target) > 0.35 || action === 'seek' || action === 'joined') {
-      if (Number.isFinite(target) && (!dur || target <= dur)) {
-        setPlayerTime(target);
-      }
+    const cur = getPlayerTime();
+    if (Math.abs(cur - target) > 0.45 && Number.isFinite(target) && (!dur || target <= dur)) {
+      setPlayerTime(target);
     }
 
     setPlayerRate(pb.playbackRate || 1);
@@ -745,11 +744,31 @@
         await playActivePlayer();
         autoplayPrompt.classList.add('hidden');
         setSyncBadge('synced', actorName ? `Playing (${actorName})` : 'Synced');
-      } catch {
-        autoplayPrompt.classList.remove('hidden');
-        setSyncBadge('adjusting', 'Tap to start audio');
+      } catch (err) {
+        if (err?.name === 'NotAllowedError') {
+          autoplayPrompt.classList.remove('hidden');
+          setSyncBadge('adjusting', 'Tap to start audio');
+        } else {
+          autoplayPrompt.classList.add('hidden');
+          setSyncBadge('adjusting', 'Buffering…');
+          if (state.playerMode === 'video') {
+            movieVideo.addEventListener(
+              'canplay',
+              () => {
+                if (state.playback.isPlaying && movieVideo.paused) {
+                  suppressLocal(400);
+                  movieVideo.play().catch((e2) => {
+                    if (e2?.name === 'NotAllowedError') autoplayPrompt.classList.remove('hidden');
+                  });
+                }
+              },
+              { once: true }
+            );
+          }
+        }
       }
     } else {
+      autoplayPrompt.classList.add('hidden');
       pauseActivePlayer();
       setSyncBadge('synced', actorName ? `Paused by ${actorName}` : 'Paused');
     }
@@ -841,7 +860,14 @@
       movieVideo.play().catch(() => {});
       return;
     }
-    applyRemotePlayback(state.playback, 'joined');
+    suppressLocal(650);
+    playActivePlayer().catch(() => {});
+    const target = computeTargetPosition(state.playback);
+    const dur = getPlayerDuration();
+    if (Math.abs(getPlayerTime() - target) > 1.2 && Number.isFinite(target) && (!dur || target <= dur)) {
+      setPlayerTime(target);
+    }
+    setSyncBadge('synced', 'Synced');
   });
 
   resyncBtn.addEventListener('click', () => {
@@ -1062,8 +1088,9 @@
       const hls = new window.Hls({
         enableWorker: true,
         lowLatencyMode: false,
-        maxBufferLength: 14,
-        maxMaxBufferLength: 24,
+        startPosition: 0,
+        maxBufferLength: 60,
+        maxMaxBufferLength: 120,
         startFragPrefetch: true,
       });
       state.hls = hls;
