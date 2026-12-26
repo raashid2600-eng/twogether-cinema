@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=18" />
+  <link rel="stylesheet" href="/static/styles.css?v=19" />
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true">
@@ -357,11 +357,23 @@
             </div>
           </div>
 
-          <!-- WebRTC PiP Video Call Overlay -->
+          <!-- Interactive Translucent Floating Call HUD -->
           <div id="callDock" class="call-dock hidden">
-            <div class="call-tiles">
+            <div id="callDockHead" class="call-dock-head" title="Drag to reposition call panel">
+              <div class="call-head-left">
+                <span class="call-live-dot"></span>
+                <span id="callStatusTitle" class="call-head-title">In Call</span>
+              </div>
+              <div class="call-head-actions">
+                <button id="callCollapseBtn" type="button" class="call-mini-btn" title="Minimize to compact bar">−</button>
+              </div>
+            </div>
+
+            <audio id="remoteCallAudio" autoplay playsinline></audio>
+
+            <div id="callTiles" class="call-tiles">
               <div id="remoteTile" class="cam-tile">
-                <video id="remoteCamVideo" autoplay playsinline></video>
+                <video id="remoteCamVideo" autoplay playsinline muted></video>
                 <div id="remoteCamPlaceholder" class="cam-placeholder">
                   <div class="avatar-ring">♥</div>
                   <span id="remoteCamName">Partner</span>
@@ -383,11 +395,35 @@
               </div>
             </div>
 
+            <div id="callAdjustPanel" class="call-adjust-panel hidden">
+              <label class="call-slider-row">
+                <span>Partner Volume</span>
+                <input id="callVolumeSlider" type="range" min="0" max="100" value="100" />
+                <strong id="callVolumeVal">100%</strong>
+              </label>
+              <div class="call-adjust-row">
+                <button id="duckToggleBtn" type="button" class="call-pill-sub" title="Lower movie volume during call">🔉 Soften Movie Audio</button>
+                <button id="callResetPosBtn" type="button" class="call-pill-sub" title="Reset panel to bottom-right corner">⌖ Reset Corner</button>
+              </div>
+            </div>
+
             <div class="call-controls">
-              <button id="micToggleBtn" class="call-ctrl-btn active" title="Mute / Unmute Mic">🎙️</button>
-              <button id="camToggleBtn" class="call-ctrl-btn active" title="Camera On / Off">📹</button>
-              <button id="duckToggleBtn" class="call-ctrl-btn" title="Lower movie volume during call">🔉</button>
-              <button id="hangupBtn" class="call-ctrl-btn danger" title="Leave call">✕</button>
+              <button id="micToggleBtn" type="button" class="call-ctrl-btn active" title="Mute / Unmute Mic">
+                <span class="ctrl-ic">🎙️</span>
+                <span id="micBtnText" class="ctrl-lbl">Mic On</span>
+              </button>
+              <button id="camToggleBtn" type="button" class="call-ctrl-btn active" title="Camera On / Off">
+                <span class="ctrl-ic">📹</span>
+                <span id="camBtnText" class="ctrl-lbl">Cam On</span>
+              </button>
+              <button id="callAdjustBtn" type="button" class="call-ctrl-btn" title="Adjust call volume, movie ducking, &amp; panel">
+                <span class="ctrl-ic">🎛️</span>
+                <span class="ctrl-lbl">Adjust</span>
+              </button>
+              <button id="hangupBtn" type="button" class="call-ctrl-btn danger" title="Leave call">
+                <span class="ctrl-ic">✕</span>
+                <span class="ctrl-lbl">End</span>
+              </button>
             </div>
           </div>
         </div>
@@ -572,6 +608,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
-  <script src="/static/app.js?v=18"></script>
+  <script src="/static/app.js?v=19"></script>
 </body>
 </html>

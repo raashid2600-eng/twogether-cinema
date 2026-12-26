@@ -96,6 +96,15 @@
   const resyncBtn = document.getElementById('resyncBtn');
 
   const callDock = document.getElementById('callDock');
+  const callDockHead = document.getElementById('callDockHead');
+  const callStatusTitle = document.getElementById('callStatusTitle');
+  const callCollapseBtn = document.getElementById('callCollapseBtn');
+  const remoteCallAudio = document.getElementById('remoteCallAudio');
+  const callAdjustPanel = document.getElementById('callAdjustPanel');
+  const callAdjustBtn = document.getElementById('callAdjustBtn');
+  const callVolumeSlider = document.getElementById('callVolumeSlider');
+  const callVolumeVal = document.getElementById('callVolumeVal');
+  const callResetPosBtn = document.getElementById('callResetPosBtn');
   const localCamVideo = document.getElementById('localCamVideo');
   const remoteCamVideo = document.getElementById('remoteCamVideo');
   const localCamPlaceholder = document.getElementById('localCamPlaceholder');
@@ -104,7 +113,9 @@
   const remoteTileName = document.getElementById('remoteTileName');
   const remoteMicIcon = document.getElementById('remoteMicIcon');
   const micToggleBtn = document.getElementById('micToggleBtn');
+  const micBtnText = document.getElementById('micBtnText');
   const camToggleBtn = document.getElementById('camToggleBtn');
+  const camBtnText = document.getElementById('camBtnText');
   const duckToggleBtn = document.getElementById('duckToggleBtn');
   const hangupBtn = document.getElementById('hangupBtn');
 
@@ -2101,6 +2112,20 @@
     }
   }
 
+  let remoteAudioStream = null;
+  let remoteVideoStream = null;
+
+  function syncCallDockOpacity() {
+    const moviePlayingNow =
+      state.inCall &&
+      state.mediaLoaded &&
+      state.playback.isPlaying &&
+      !isPlayerPaused();
+    callDock.classList.toggle('movie-playing', moviePlayingNow);
+  }
+
+  setInterval(syncCallDockOpacity, 800);
+
   function stopCall(notifyPeer = true) {
     if (notifyPeer && state.remotePeerId) {
       sendWs({ type: 'webrtc_hangup', targetId: state.remotePeerId });
@@ -2112,7 +2137,11 @@
     }
     localCamVideo.srcObject = null;
     state.inCall = false;
+    state.micOn = false;
+    state.camOn = false;
     callDock.classList.add('hidden');
+    callDock.classList.remove('movie-playing', 'adjust-open');
+    callAdjustPanel.classList.add('hidden');
     toggleCallBtn.classList.remove('active');
     callBtnLabel.textContent = 'Call';
     if (state.duckAudio) {
@@ -2120,6 +2149,7 @@
       movieVideo.volume = state.savedMovieVolume;
       duckToggleBtn.classList.remove('active');
     }
+    updateCallButtons();
     sendWs({ type: 'call_state', camOn: false, micOn: false });
   }
 
@@ -2132,8 +2162,74 @@
     state.iceQueue = [];
     state.makingOffer = false;
     state.ignoreOffer = false;
+    remoteAudioStream = null;
+    remoteVideoStream = null;
     remoteCamVideo.srcObject = null;
+    remoteCallAudio.srcObject = null;
     remoteCamPlaceholder.classList.remove('hidden');
+  }
+
+  async function triggerRenegotiation(pc, targetId) {
+    if (!pc || pc.signalingState !== 'stable' || state.makingOffer) return;
+    try {
+      state.makingOffer = true;
+      await pc.setLocalDescription();
+      sendWs({ type: 'webrtc_offer', targetId, data: pc.localDescription });
+    } catch (err) {
+      console.error('Renegotiation error', err);
+    } finally {
+      state.makingOffer = false;
+    }
+  }
+
+  async function syncLocalTracksToPc(pc, targetId) {
+    if (!pc || !state.localStream) return;
+    const transceivers = pc.getTransceivers ? pc.getTransceivers() : [];
+    const audioTrack = state.localStream.getAudioTracks()[0] || null;
+    const videoTrack = state.localStream.getVideoTracks()[0] || null;
+    let changed = false;
+
+    if (audioTrack) {
+      const aTrans = transceivers.find(
+        (t) => t.sender?.track?.kind === 'audio' || t.receiver?.track?.kind === 'audio'
+      );
+      if (aTrans) {
+        if (aTrans.direction !== 'sendrecv') {
+          aTrans.direction = 'sendrecv';
+          changed = true;
+        }
+        if (aTrans.sender.track !== audioTrack) {
+          await aTrans.sender.replaceTrack(audioTrack);
+          changed = true;
+        }
+      } else {
+        pc.addTrack(audioTrack, state.localStream);
+        changed = true;
+      }
+    }
+
+    if (videoTrack) {
+      const vTrans = transceivers.find(
+        (t) => t.sender?.track?.kind === 'video' || t.receiver?.track?.kind === 'video'
+      );
+      if (vTrans) {
+        if (vTrans.direction !== 'sendrecv') {
+          vTrans.direction = 'sendrecv';
+          changed = true;
+        }
+        if (vTrans.sender.track !== videoTrack) {
+          await vTrans.sender.replaceTrack(videoTrack);
+          changed = true;
+        }
+      } else {
+        pc.addTrack(videoTrack, state.localStream);
+        changed = true;
+      }
+    }
+
+    if (changed && targetId) {
+      await triggerRenegotiation(pc, targetId);
+    }
   }
 
   function ensurePeerConnection(targetId) {
@@ -2155,28 +2251,41 @@
     };
 
     pc.ontrack = (event) => {
-      const stream = event.streams?.[0] || new MediaStream([event.track]);
-      remoteCamVideo.srcObject = stream;
-      const syncRemotePlaceholder = () => {
-        const hasLiveVideo = stream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted);
-        remoteCamPlaceholder.classList.toggle('hidden', hasLiveVideo);
-      };
-      syncRemotePlaceholder();
-      event.track.addEventListener('unmute', syncRemotePlaceholder);
-      event.track.addEventListener('mute', syncRemotePlaceholder);
-      event.track.addEventListener('ended', syncRemotePlaceholder);
+      const track = event.track;
+      if (track.kind === 'audio') {
+        if (!remoteAudioStream) {
+          remoteAudioStream = new MediaStream();
+        }
+        if (!remoteAudioStream.getAudioTracks().some((t) => t.id === track.id)) {
+          remoteAudioStream.addTrack(track);
+        }
+        remoteCallAudio.srcObject = remoteAudioStream;
+        remoteCallAudio.play().catch(() => {});
+      } else if (track.kind === 'video') {
+        if (!remoteVideoStream) {
+          remoteVideoStream = new MediaStream();
+        }
+        if (!remoteVideoStream.getVideoTracks().some((t) => t.id === track.id)) {
+          remoteVideoStream.addTrack(track);
+        }
+        remoteCamVideo.srcObject = remoteVideoStream;
+        remoteCamVideo.play().catch(() => {});
+        const syncRemotePlaceholder = () => {
+          const hasLiveVideo = remoteVideoStream
+            ? remoteVideoStream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted)
+            : false;
+          remoteCamPlaceholder.classList.toggle('hidden', hasLiveVideo);
+        };
+        syncRemotePlaceholder();
+        track.addEventListener('unmute', syncRemotePlaceholder);
+        track.addEventListener('mute', syncRemotePlaceholder);
+        track.addEventListener('ended', syncRemotePlaceholder);
+      }
     };
 
     pc.onnegotiationneeded = async () => {
-      try {
-        state.makingOffer = true;
-        await pc.setLocalDescription();
-        sendWs({ type: 'webrtc_offer', targetId, data: pc.localDescription });
-      } catch (err) {
-        console.error('Negotiation error', err);
-      } finally {
-        state.makingOffer = false;
-      }
+      if (!state.inCall) return;
+      await triggerRenegotiation(pc, targetId);
     };
 
     pc.onconnectionstatechange = () => {
@@ -2191,16 +2300,7 @@
   function maybeStartWebRTCWith(targetId) {
     if (!state.inCall) return;
     const pc = ensurePeerConnection(targetId);
-    if (state.localStream) {
-      const existingTrackIds = new Set(
-        pc.getSenders().map((s) => s.track?.id).filter(Boolean)
-      );
-      state.localStream.getTracks().forEach((track) => {
-        if (!existingTrackIds.has(track.id)) {
-          pc.addTrack(track, state.localStream);
-        }
-      });
-    }
+    syncLocalTracksToPc(pc, targetId);
   }
 
   async function handleWebRTCSignal(msg) {
@@ -2215,10 +2315,10 @@
       return;
     }
 
-    // Auto-show dock with incoming call offer if partner initiates
     if (msg.type === 'webrtc_offer' && !state.inCall) {
       callDock.classList.remove('hidden');
-      showToast(`${msg.fromName || 'Partner'} is calling — click Call to turn on your mic!`);
+      updateCallButtons();
+      showToast(`${msg.fromName || 'Partner'} is calling — click Join Mic in the call bar!`);
     }
 
     const pc = ensurePeerConnection(fromId);
@@ -2232,19 +2332,22 @@
 
         await pc.setRemoteDescription(new RTCSessionDescription(msg.data));
         while (state.iceQueue.length) {
-          await pc.addIceCandidate(state.iceQueue.shift());
+          try { await pc.addIceCandidate(state.iceQueue.shift()); } catch {}
+        }
+        if (state.inCall && state.localStream) {
+          await syncLocalTracksToPc(pc, null);
         }
         await pc.setLocalDescription();
         sendWs({ type: 'webrtc_answer', targetId: fromId, data: pc.localDescription });
       } else if (msg.type === 'webrtc_answer') {
         await pc.setRemoteDescription(new RTCSessionDescription(msg.data));
         while (state.iceQueue.length) {
-          await pc.addIceCandidate(state.iceQueue.shift());
+          try { await pc.addIceCandidate(state.iceQueue.shift()); } catch {}
         }
       } else if (msg.type === 'webrtc_ice') {
         if (msg.data) {
           if (pc.remoteDescription) {
-            await pc.addIceCandidate(new RTCIceCandidate(msg.data));
+            try { await pc.addIceCandidate(new RTCIceCandidate(msg.data)); } catch {}
           } else {
             state.iceQueue.push(new RTCIceCandidate(msg.data));
           }
@@ -2256,14 +2359,101 @@
   }
 
   function updateCallButtons() {
+    if (!state.inCall) {
+      callStatusTitle.textContent = 'Incoming Call — Click Mic to Speak';
+      micToggleBtn.classList.remove('active');
+      micToggleBtn.classList.add('muted');
+      if (micBtnText) micBtnText.textContent = 'Join Mic';
+      camToggleBtn.classList.remove('active');
+      camToggleBtn.classList.add('muted');
+      if (camBtnText) camBtnText.textContent = 'Join Cam';
+      syncCallDockOpacity();
+      return;
+    }
+
+    const partner = otherPeer();
+    callStatusTitle.textContent = partner ? `In Call · ${partner.name}` : 'Voice Ready';
+
     micToggleBtn.classList.toggle('active', state.micOn);
     micToggleBtn.classList.toggle('muted', !state.micOn);
-    micToggleBtn.textContent = state.micOn ? '🎙️' : '🔇';
+    micToggleBtn.querySelector('.ctrl-ic').textContent = state.micOn ? '🎙️' : '🔇';
+    if (micBtnText) micBtnText.textContent = state.micOn ? 'Mic On' : 'Muted';
 
     camToggleBtn.classList.toggle('active', state.camOn);
     camToggleBtn.classList.toggle('muted', !state.camOn);
-    camToggleBtn.textContent = state.camOn ? '📹' : '📷';
+    camToggleBtn.querySelector('.ctrl-ic').textContent = state.camOn ? '📹' : '📷';
+    if (camBtnText) camBtnText.textContent = state.camOn ? 'Cam On' : 'Cam Off';
+    syncCallDockOpacity();
   }
+
+  // Call Dock Dragging, Compact Bar & Adjust Panel
+  callCollapseBtn.addEventListener('click', () => {
+    const isCompact = callDock.classList.toggle('compact');
+    callCollapseBtn.textContent = isCompact ? '+' : '−';
+    callCollapseBtn.title = isCompact ? 'Expand video tiles' : 'Minimize to compact bar';
+  });
+
+  callAdjustBtn.addEventListener('click', () => {
+    const willOpen = callAdjustPanel.classList.toggle('hidden') === false;
+    callDock.classList.toggle('adjust-open', willOpen);
+    callAdjustBtn.classList.toggle('active', willOpen);
+  });
+
+  callVolumeSlider.addEventListener('input', () => {
+    const pct = Number(callVolumeSlider.value);
+    remoteCallAudio.volume = Math.max(0, Math.min(1, pct / 100));
+    callVolumeVal.textContent = `${pct}%`;
+  });
+
+  callResetPosBtn.addEventListener('click', () => {
+    callDock.style.left = '';
+    callDock.style.top = '';
+    callDock.style.right = '';
+    callDock.style.bottom = '';
+  });
+
+  (() => {
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let origLeft = 0;
+    let origTop = 0;
+
+    callDockHead.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      dragging = true;
+      callDock.classList.add('dragging');
+      callDockHead.setPointerCapture?.(e.pointerId);
+      const stageRect = stageContainer.getBoundingClientRect();
+      const dockRect = callDock.getBoundingClientRect();
+      origLeft = dockRect.left - stageRect.left;
+      origTop = dockRect.top - stageRect.top;
+      startX = e.clientX;
+      startY = e.clientY;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const stageRect = stageContainer.getBoundingClientRect();
+      const dockRect = callDock.getBoundingClientRect();
+      const maxL = Math.max(8, stageRect.width - dockRect.width - 8);
+      const maxT = Math.max(8, stageRect.height - dockRect.height - 52);
+      const nextL = Math.max(8, Math.min(maxL, origLeft + (e.clientX - startX)));
+      const nextT = Math.max(8, Math.min(maxT, origTop + (e.clientY - startY)));
+      callDock.style.left = `${nextL}px`;
+      callDock.style.top = `${nextT}px`;
+      callDock.style.right = 'auto';
+      callDock.style.bottom = 'auto';
+    });
+
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      callDock.classList.remove('dragging');
+    };
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+  })();
 
   toggleCallBtn.addEventListener('click', () => {
     if (state.inCall) {
@@ -2290,16 +2480,23 @@
 
   hangupBtn.addEventListener('click', () => stopCall(true));
 
-  micToggleBtn.addEventListener('click', () => {
-    if (!state.localStream) return;
+  micToggleBtn.addEventListener('click', async () => {
+    if (!state.localStream || !state.inCall) {
+      await startCall({ withVideo: false });
+      return;
+    }
     state.micOn = !state.micOn;
     state.localStream.getAudioTracks().forEach((t) => (t.enabled = state.micOn));
+    remoteCallAudio.play().catch(() => {});
     updateCallButtons();
     sendWs({ type: 'call_state', camOn: state.camOn, micOn: state.micOn });
   });
 
   camToggleBtn.addEventListener('click', async () => {
-    if (!state.localStream) return;
+    if (!state.localStream || !state.inCall) {
+      await startCall({ withVideo: true });
+      return;
+    }
     const videoTracks = state.localStream.getVideoTracks();
     if (!videoTracks.length) {
       try {
@@ -2310,7 +2507,7 @@
         if (!vTrack) return;
         state.localStream.addTrack(vTrack);
         if (state.pc) {
-          state.pc.addTrack(vTrack, state.localStream);
+          await syncLocalTracksToPc(state.pc, state.remotePeerId);
         }
         localCamVideo.srcObject = state.localStream;
         state.camOn = true;
