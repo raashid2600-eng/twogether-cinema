@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=9" />
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true">
@@ -310,7 +310,7 @@
 
               <div class="url-bar-wrap">
                 <div class="url-input-row">
-                  <input id="videoUrlInput" type="url" placeholder="Paste a YouTube link or direct .mp4 URL…" />
+                  <input id="videoUrlInput" type="url" placeholder="Paste YouTube, Google Drive, Dropbox, or direct .mp4 URL…" />
                   <button id="loadUrlBtn" type="button" class="btn btn-soft">Load Link</button>
                 </div>
                 <div class="ott-inline-tip">
@@ -361,6 +361,9 @@
           <div class="file-meta">
             <span id="localFileLabel" class="file-chip">No screening loaded</span>
             <span id="subFileLabel" class="file-chip subtle hidden"></span>
+            <select id="audioTrackSelect" class="track-select hidden" title="Switch audio language"></select>
+            <select id="subTrackSelect" class="track-select hidden" title="Switch subtitle track"></select>
+            <button id="resumeMovieBtn" type="button" class="btn btn-xs btn-primary hidden" title="Resume from saved timestamp">⏯ Resume</button>
           </div>
 
           <div class="reaction-bar" role="group" aria-label="Quick reactions">
@@ -497,6 +500,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>

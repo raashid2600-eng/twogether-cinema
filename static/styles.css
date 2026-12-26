@@ -1557,3 +1557,24 @@ body {
     height: 58px;
   }
 }
+
+/* Audio & subtitle track selectors */
+.track-select {
+  height: 26px;
+  max-width: 170px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.track-select option {
+  background: #141020;
+  color: #f8fafc;
+}

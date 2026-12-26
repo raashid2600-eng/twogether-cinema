@@ -73,6 +73,9 @@
   const subFileInput = document.getElementById('subFileInput');
   const localFileLabel = document.getElementById('localFileLabel');
   const subFileLabel = document.getElementById('subFileLabel');
+  const audioTrackSelect = document.getElementById('audioTrackSelect');
+  const subTrackSelect = document.getElementById('subTrackSelect');
+  const resumeMovieBtn = document.getElementById('resumeMovieBtn');
 
   const chatSidebar = document.getElementById('chatSidebar');
   const peerCountTag = document.getElementById('peerCountTag');
@@ -445,9 +448,16 @@
       }
 
       case 'host_subtitle': {
+        if (Array.isArray(msg.subtitleTracks)) {
+          renderSubTracks(msg.subtitleTracks, msg.activeSub);
+        }
         if (msg.subtitleUrl && state.playerMode === 'video') {
           attachRemoteSubtitles(msg.subtitleUrl, 'Embedded Subtitles');
-          showToast('Subtitles loaded');
+          showToast('Subtitles updated');
+        } else if (msg.subtitleUrl === null && state.playerMode === 'video') {
+          movieVideo.querySelectorAll('track').forEach((t) => t.remove());
+          subFileLabel.textContent = 'CC: Off';
+          subFileLabel.classList.remove('hidden');
         }
         break;
       }
@@ -1033,6 +1043,134 @@
     state.playerMode = 'video';
   }
 
+  function formatClock(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
+  }
+
+  function resumeStorageKey(name) {
+    return `tg_resume_${state.roomCode || 'ROOM'}_${name || ''}`;
+  }
+
+  function getLocalResume(name) {
+    if (!name) return 0;
+    try {
+      const raw = localStorage.getItem(resumeStorageKey(name));
+      if (!raw) return 0;
+      const d = JSON.parse(raw);
+      return Number.isFinite(d?.position) ? d.position : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  let lastResumeSavedAt = 0;
+  function saveLocalResume(name, pos, dur) {
+    if (!name || !Number.isFinite(pos)) return;
+    const now = Date.now();
+    if (now - lastResumeSavedAt < 4500) return;
+    lastResumeSavedAt = now;
+    try {
+      if (pos < 15 || (dur && dur > 60 && pos > dur - 25)) {
+        localStorage.removeItem(resumeStorageKey(name));
+      } else {
+        localStorage.setItem(resumeStorageKey(name), JSON.stringify({ position: pos, updatedAt: now }));
+      }
+    } catch {
+      // ignore storage quota
+    }
+  }
+
+  let pendingResumeSec = 0;
+  function offerResumePrompt(name, serverResumePos) {
+    const localPos = getLocalResume(name);
+    const best = Math.max(Number(serverResumePos) || 0, localPos || 0);
+    if (best > 15 && (state.playback.position || 0) < 10) {
+      pendingResumeSec = best;
+      resumeMovieBtn.textContent = `⏯ Resume ${formatClock(best)}`;
+      resumeMovieBtn.classList.remove('hidden');
+    } else {
+      pendingResumeSec = 0;
+      resumeMovieBtn.classList.add('hidden');
+    }
+  }
+
+  resumeMovieBtn.addEventListener('click', () => {
+    if (!state.mediaLoaded || pendingResumeSec <= 0) return;
+    const target = pendingResumeSec;
+    pendingResumeSec = 0;
+    resumeMovieBtn.classList.add('hidden');
+    setPlayerTime(target);
+    emitPlayback('seek');
+    showToast(`Resumed at ${formatClock(target)}`);
+  });
+
+  movieVideo.addEventListener('timeupdate', () => {
+    if (!state.mediaLoaded || !state.mediaName) return;
+    const t = movieVideo.currentTime || 0;
+    if (pendingResumeSec > 0 && t > 15) {
+      pendingResumeSec = 0;
+      resumeMovieBtn.classList.add('hidden');
+    }
+    saveLocalResume(state.mediaName, t, movieVideo.duration);
+  });
+
+  function renderAudioTracks(tracks, activeIdx = 0) {
+    if (!Array.isArray(tracks) || tracks.length <= 1) {
+      audioTrackSelect.innerHTML = '';
+      audioTrackSelect.classList.add('hidden');
+      return;
+    }
+    audioTrackSelect.innerHTML = '';
+    tracks.forEach((tr) => {
+      const opt = document.createElement('option');
+      opt.value = String(tr.index);
+      opt.textContent = `🎧 ${tr.label}`;
+      if (Number(tr.index) === Number(activeIdx)) opt.selected = true;
+      audioTrackSelect.appendChild(opt);
+    });
+    audioTrackSelect.classList.remove('hidden');
+  }
+
+  function renderSubTracks(tracks, activeIdx = 0) {
+    if (!Array.isArray(tracks) || tracks.length === 0) {
+      subTrackSelect.innerHTML = '';
+      subTrackSelect.classList.add('hidden');
+      return;
+    }
+    subTrackSelect.innerHTML = '';
+    const offOpt = document.createElement('option');
+    offOpt.value = '-1';
+    offOpt.textContent = 'CC: Off';
+    if (Number(activeIdx) < 0) offOpt.selected = true;
+    subTrackSelect.appendChild(offOpt);
+    tracks.forEach((tr) => {
+      const opt = document.createElement('option');
+      opt.value = String(tr.index);
+      opt.textContent = `CC: ${tr.label}`;
+      if (Number(tr.index) === Number(activeIdx)) opt.selected = true;
+      subTrackSelect.appendChild(opt);
+    });
+    subTrackSelect.classList.remove('hidden');
+  }
+
+  audioTrackSelect.addEventListener('change', () => {
+    const idx = Number(audioTrackSelect.value);
+    if (!Number.isFinite(idx)) return;
+    sendWs({ type: 'switch_audio_track', audioIndex: idx });
+    showToast('Switching audio track…');
+  });
+
+  subTrackSelect.addEventListener('change', () => {
+    const idx = Number(subTrackSelect.value);
+    if (!Number.isFinite(idx)) return;
+    sendWs({ type: 'switch_sub_track', subIndex: idx });
+  });
+
   function attachRemoteSubtitles(url, label = 'Subtitles') {
     movieVideo.querySelectorAll('track').forEach((t) => t.remove());
     const track = document.createElement('track');
@@ -1147,13 +1285,19 @@
   function loadSharedUrlMedia(media, initialPlayback = null) {
     if (!media?.url) return;
     if (media.kind === 'youtube' && media.videoId) {
+      audioTrackSelect.classList.add('hidden');
+      subTrackSelect.classList.add('hidden');
       loadYouTubeVideo(media.videoId, media.title, initialPlayback);
+      offerResumePrompt(media.title, media.resumePosition);
     } else {
+      audioTrackSelect.classList.add('hidden');
+      subTrackSelect.classList.add('hidden');
       loadMovieSource({
         src: media.url,
         displayName: media.title || 'Remote Video',
         size: null,
         isLocal: false,
+        resumePosition: media.resumePosition,
       });
     }
   }
@@ -1186,6 +1330,9 @@
     localFileLabel.textContent = `🎞️ ${stream.name}`;
     setSyncBadge('adjusting', 'Connecting stream…');
 
+    renderAudioTracks(stream.audioTracks, stream.activeAudio);
+    renderSubTracks(stream.subtitleTracks, stream.activeSub);
+
     const onReady = () => {
       state.mediaLoaded = true;
       if (!state.mediaDuration && Number.isFinite(movieVideo.duration)) {
@@ -1194,6 +1341,7 @@
       if (stream.subtitleUrl) {
         attachRemoteSubtitles(stream.subtitleUrl, 'Embedded Subtitles');
       }
+      offerResumePrompt(stream.name, stream.resumePosition);
       updateMediaSession(stream.name, !!(initialPlayback || state.playback)?.isPlaying);
       sendMediaInfo();
       applyRemotePlayback(initialPlayback || state.playback, 'joined');
@@ -1265,11 +1413,13 @@
     }
   }
 
-  function loadMovieSource({ src, displayName, size = null, isLocal = true }) {
+  function loadMovieSource({ src, displayName, size = null, isLocal = true, resumePosition = null }) {
     if (state.sharingScreen) stopScreenShare(true);
     if (state.receivingScreen) closeScreenPeerConnection();
     destroyHls();
     destroyYouTube();
+    audioTrackSelect.classList.add('hidden');
+    subTrackSelect.classList.add('hidden');
 
     clearVideoError();
     state.loadSeq += 1;
@@ -1320,6 +1470,7 @@
       cleanup();
       state.mediaLoaded = true;
       state.mediaDuration = Number.isFinite(movieVideo.duration) ? movieVideo.duration : null;
+      offerResumePrompt(displayName, resumePosition);
       sendMediaInfo();
       applyRemotePlayback(state.playback, 'joined');
       showToast(`Loaded ${displayName}`);
@@ -1382,27 +1533,33 @@
   }
 
   loadUrlBtn.addEventListener('click', () => {
-    const url = videoUrlInput.value.trim();
-    if (!url) return;
+    const rawUrl = videoUrlInput.value.trim();
+    if (!rawUrl) return;
     if (state.objectUrl) {
       URL.revokeObjectURL(state.objectUrl);
       state.objectUrl = null;
     }
-    const ytId = parseYouTubeId(url);
+    const ytId = parseYouTubeId(rawUrl);
     if (ytId) {
       sendWs({
         type: 'set_url_media',
-        url,
+        url: rawUrl,
         kind: 'youtube',
         videoId: ytId,
         title: `YouTube (${ytId})`,
       });
       return;
     }
-    const name = url.split('/').pop()?.split('?')[0] || 'Remote Video';
+    const needsProxy = /drive\.google\.com|dropbox\.com/i.test(rawUrl);
+    const playUrl = needsProxy ? `/proxy?url=${encodeURIComponent(rawUrl)}` : rawUrl;
+    const name = rawUrl.includes('drive.google.com')
+      ? 'Google Drive Movie'
+      : rawUrl.includes('dropbox.com')
+        ? 'Dropbox Movie'
+        : rawUrl.split('/').pop()?.split('?')[0] || 'Remote Video';
     sendWs({
       type: 'set_url_media',
-      url,
+      url: playUrl,
       kind: 'video',
       title: name,
     });

@@ -7,22 +7,28 @@ real-time room sync, chat, reactions, and WebRTC signaling over WebSocket on one
 from __future__ import annotations
 
 import asyncio
+import http.cookiejar
 import io
+import ipaddress
 import json
 import mimetypes
 import os
+import re
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 from websockets.asyncio.server import Request, Response, ServerConnection, serve
 from websockets.datastructures import Headers
@@ -166,8 +172,14 @@ class HostStream:
     name: str
     duration: float | None
     stream_dir: Path
+    source_path: Path | None = None
     process: subprocess.Popen | None = None
     subtitle_url: str | None = None
+    audio_tracks: list[dict[str, Any]] = field(default_factory=list)
+    active_audio: int = 0
+    subtitle_tracks: list[dict[str, Any]] = field(default_factory=list)
+    active_sub: int = 0
+    resume_position: float | None = None
     ready: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -177,7 +189,106 @@ class HostStream:
             "duration": self.duration,
             "url": f"/streams/{self.stream_id}/index.m3u8",
             "subtitleUrl": self.subtitle_url,
+            "audioTracks": self.audio_tracks,
+            "activeAudio": self.active_audio,
+            "subtitleTracks": self.subtitle_tracks,
+            "activeSub": self.active_sub,
+            "resumePosition": self.resume_position,
         }
+
+
+LANG_NAMES = {
+    "eng": "English", "en": "English",
+    "hin": "Hindi", "hi": "Hindi",
+    "tam": "Tamil", "ta": "Tamil",
+    "tel": "Telugu", "te": "Telugu",
+    "mal": "Malayalam", "ml": "Malayalam",
+    "kan": "Kannada", "kn": "Kannada",
+    "ben": "Bengali", "bn": "Bengali",
+    "mar": "Marathi", "mr": "Marathi",
+    "pan": "Punjabi", "pa": "Punjabi",
+    "jpn": "Japanese", "ja": "Japanese",
+    "kor": "Korean", "ko": "Korean",
+    "spa": "Spanish", "es": "Spanish",
+    "fre": "French", "fra": "French", "fr": "French",
+    "ger": "German", "deu": "German", "de": "German",
+    "ita": "Italian", "it": "Italian",
+    "rus": "Russian", "ru": "Russian",
+    "chi": "Chinese", "zho": "Chinese", "zh": "Chinese",
+    "ara": "Arabic", "ar": "Arabic",
+    "und": "Default",
+}
+
+RESUME_FILE = Path(tempfile.gettempdir()) / "twogether_resume.json"
+_resume_store: dict[str, dict[str, Any]] | None = None
+
+
+def _load_resume_store() -> dict[str, dict[str, Any]]:
+    global _resume_store
+    if _resume_store is not None:
+        return _resume_store
+    try:
+        if RESUME_FILE.is_file():
+            data = json.loads(RESUME_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                _resume_store = data
+                return _resume_store
+    except Exception:
+        pass
+    _resume_store = {}
+    return _resume_store
+
+
+def save_resume_position(room_code: str, media_name: str | None, position: float, duration: float | None = None) -> None:
+    if not room_code or not media_name:
+        return
+    store = _load_resume_store()
+    key = f"{room_code}::{media_name}"
+    if position < 15.0 or (duration and duration > 60 and position > duration - 25.0):
+        if key in store:
+            store.pop(key, None)
+        else:
+            return
+    else:
+        store[key] = {"position": round(position, 2), "updatedAt": now_ms()}
+        if len(store) > 200:
+            oldest = sorted(store.items(), key=lambda kv: kv[1].get("updatedAt", 0))[:50]
+            for k, _ in oldest:
+                store.pop(k, None)
+    try:
+        RESUME_FILE.write_text(json.dumps(store), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def get_resume_position(room_code: str, media_name: str | None) -> float | None:
+    if not room_code or not media_name:
+        return None
+    store = _load_resume_store()
+    entry = store.get(f"{room_code}::{media_name}")
+    if isinstance(entry, dict) and isinstance(entry.get("position"), (int, float)):
+        return float(entry["position"])
+    return None
+
+
+def format_track_label(stream: dict[str, Any], idx: int, kind: str) -> str:
+    tags = stream.get("tags") or {}
+    raw_lang = str(tags.get("language") or "").strip().lower()
+    lang_name = LANG_NAMES.get(raw_lang, raw_lang.upper() if raw_lang else "")
+    title = str(tags.get("title") or "").strip()
+    if kind == "audio":
+        codec = str(stream.get("codec_name") or "").upper()
+        ch = stream.get("channels")
+        ch_txt = "5.1" if ch == 6 else ("Stereo" if ch == 2 else (f"{ch}ch" if ch else ""))
+        base = title or lang_name or f"Audio {idx + 1}"
+        if lang_name and title and lang_name.lower() not in title.lower():
+            base = f"{lang_name} — {title}"
+        meta = " ".join(p for p in (codec, ch_txt) if p)
+        return f"{base} ({meta})" if meta else base
+    base = title or lang_name or f"Subtitle {idx + 1}"
+    if lang_name and title and lang_name.lower() not in title.lower():
+        base = f"{lang_name} — {title}"
+    return base
 
 
 @dataclass
@@ -272,44 +383,59 @@ async def extract_subtitles_bg(
     room: Room,
     hs: HostStream,
     file_path: Path,
-    sub_stream_index: int,
+    sub_streams: list[dict[str, Any]],
 ) -> None:
     """Extract embedded text subtitles asynchronously without delaying video start."""
-    if not FFMPEG_BIN:
+    if not FFMPEG_BIN or not sub_streams:
         return
-    sub_out = hs.stream_dir / "subtitles.vtt"
-    try:
-        res = await asyncio.to_thread(
-            subprocess.run,
-            [
-                FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(file_path),
-                "-map", f"0:{sub_stream_index}",
-                "-f", "webvtt",
-                str(sub_out),
-            ],
-            timeout=90,
-        )
-        if (
-            res.returncode == 0
-            and room.host_stream is hs
-            and sub_out.is_file()
-            and sub_out.stat().st_size > 10
-        ):
-            hs.subtitle_url = f"/streams/{hs.stream_id}/subtitles.vtt"
-            await broadcast_room(
-                room,
-                {
-                    "type": "host_subtitle",
-                    "streamId": hs.stream_id,
-                    "subtitleUrl": hs.subtitle_url,
-                },
+    extracted: list[dict[str, Any]] = []
+    for idx, s_stream in enumerate(sub_streams[:8]):
+        sub_out = hs.stream_dir / f"sub_{idx}.vtt"
+        try:
+            res = await asyncio.to_thread(
+                subprocess.run,
+                [
+                    FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
+                    "-i", str(file_path),
+                    "-map", f"0:{s_stream['index']}",
+                    "-f", "webvtt",
+                    str(sub_out),
+                ],
+                timeout=90,
             )
-    except Exception:
-        pass
+            if room.host_stream is not hs:
+                return
+            if res.returncode == 0 and sub_out.is_file() and sub_out.stat().st_size > 10:
+                extracted.append({
+                    "index": idx,
+                    "label": format_track_label(s_stream, idx, "subtitle"),
+                    "url": f"/streams/{hs.stream_id}/sub_{idx}.vtt",
+                })
+        except Exception:
+            continue
+
+    if room.host_stream is hs and extracted:
+        hs.subtitle_tracks = extracted
+        hs.active_sub = 0
+        hs.subtitle_url = extracted[0]["url"]
+        await broadcast_room(
+            room,
+            {
+                "type": "host_subtitle",
+                "streamId": hs.stream_id,
+                "subtitleUrl": hs.subtitle_url,
+                "subtitleTracks": hs.subtitle_tracks,
+                "activeSub": hs.active_sub,
+            },
+        )
 
 
-async def start_host_stream(room: Room, file_path: Path) -> HostStream:
+async def start_host_stream(
+    room: Room,
+    file_path: Path,
+    audio_idx: int = 0,
+    seek_start: float = 0.0,
+) -> HostStream:
     if not FFMPEG_BIN:
         raise RuntimeError("ffmpeg.exe not found in ./bin or PATH")
     if not file_path.is_file():
@@ -329,22 +455,35 @@ async def start_host_stream(room: Room, file_path: Path) -> HostStream:
         pass
 
     v_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
-    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
-    s_stream = next(
-        (
-            s for s in streams
-            if s.get("codec_type") == "subtitle"
-            and s.get("codec_name") in ("subrip", "srt", "ass", "ssa", "webvtt", "mov_text")
-        ),
-        None,
-    )
+    a_streams = [s for s in streams if s.get("codec_type") == "audio"]
+    if a_streams:
+        audio_idx = max(0, min(audio_idx, len(a_streams) - 1))
+    else:
+        audio_idx = 0
+    a_stream = a_streams[audio_idx] if a_streams else None
+
+    s_streams = [
+        s for s in streams
+        if s.get("codec_type") == "subtitle"
+        and s.get("codec_name") in ("subrip", "srt", "ass", "ssa", "webvtt", "mov_text")
+    ]
+
+    audio_tracks = [
+        {
+            "index": i,
+            "label": format_track_label(s, i, "audio"),
+            "lang": str((s.get("tags") or {}).get("language") or ""),
+        }
+        for i, s in enumerate(a_streams)
+    ]
 
     stream_id = secrets.token_hex(6)
     stream_dir = STREAM_ROOT / stream_id
     stream_dir.mkdir(parents=True, exist_ok=True)
 
     can_copy_video = (
-        v_stream is not None
+        seek_start <= 0.5
+        and v_stream is not None
         and v_stream.get("codec_name") == "h264"
         and v_stream.get("pix_fmt") in ("yuv420p", "yuvj420p")
     )
@@ -380,9 +519,10 @@ async def start_host_stream(room: Room, file_path: Path) -> HostStream:
         "-analyzeduration", "5000000",
         "-fflags", "+genpts",
         "-avoid_negative_ts", "make_zero",
+        *(["-ss", f"{seek_start:.2f}"] if seek_start > 0.5 else []),
         "-i", str(file_path),
         "-map", "0:v:0",
-        *(["-map", "0:a:0"] if a_stream is not None else []),
+        *(["-map", f"0:a:{audio_idx}"] if a_stream is not None else []),
         *video_args,
         *audio_args,
         "-muxdelay", "0",
@@ -405,13 +545,21 @@ async def start_host_stream(room: Room, file_path: Path) -> HostStream:
     )
     log_file.close()
 
+    remaining_duration = (
+        max(1.0, duration - seek_start) if duration is not None and seek_start > 0.5 else duration
+    )
+
     hs = HostStream(
         stream_id=stream_id,
         name=file_path.name,
-        duration=duration,
+        duration=remaining_duration,
         stream_dir=stream_dir,
+        source_path=file_path,
         process=proc,
         subtitle_url=None,
+        audio_tracks=audio_tracks,
+        active_audio=audio_idx,
+        resume_position=get_resume_position(room.code, file_path.name) if seek_start <= 0.5 else None,
     )
     room.host_stream = hs
 
@@ -431,8 +579,8 @@ async def start_host_stream(room: Room, file_path: Path) -> HostStream:
         stop_host_stream(room)
         raise RuntimeError("Timed out preparing video stream")
 
-    if s_stream is not None:
-        asyncio.create_task(extract_subtitles_bg(room, hs, file_path, s_stream["index"]))
+    if s_streams:
+        asyncio.create_task(extract_subtitles_bg(room, hs, file_path, s_streams))
 
     return hs
 
@@ -934,6 +1082,7 @@ async def handle_ws(ws: ServerConnection) -> None:
                     "kind": kind,
                     "videoId": video_id,
                     "title": title,
+                    "resumePosition": get_resume_position(current_room.code, title),
                 }
                 ts = now_ms()
                 current_room.playback = PlaybackState(
@@ -981,6 +1130,18 @@ async def handle_ws(ws: ServerConnection) -> None:
                 pb.updated_at = ts
                 pb.updated_by = current_client.client_id
 
+                active_name = (
+                    (current_room.host_stream.name if current_room.host_stream else None)
+                    or (current_room.shared_url.get("title") if current_room.shared_url else None)
+                    or current_client.media_name
+                )
+                active_dur = (
+                    current_room.host_stream.duration
+                    if current_room.host_stream
+                    else current_client.media_duration
+                )
+                save_resume_position(current_room.code, active_name, pb.position, active_dur)
+
                 await broadcast_room(
                     current_room,
                     {
@@ -990,6 +1151,64 @@ async def handle_ws(ws: ServerConnection) -> None:
                         "actorName": current_client.name,
                         "serverTime": ts,
                         "playback": pb.to_dict(),
+                    },
+                )
+
+            elif msg_type == "switch_audio_track":
+                hs = current_room.host_stream
+                if not hs or not hs.source_path or not hs.source_path.is_file():
+                    await safe_send(ws, {"type": "host_stream_error", "message": "No host file active to switch audio."})
+                    continue
+                audio_idx = int(data.get("audioIndex") or 0)
+                cur_pos = current_room.playback.current_position(now_ms())
+                seek_pos = max(0.0, cur_pos - 1.0) if cur_pos > 15.0 else 0.0
+                await broadcast_room(
+                    current_room,
+                    {"type": "host_stream_status", "status": "preparing", "fileName": hs.name},
+                )
+                try:
+                    new_hs = await start_host_stream(
+                        current_room, hs.source_path, audio_idx=audio_idx, seek_start=seek_pos
+                    )
+                    ts = now_ms()
+                    current_room.playback = PlaybackState(
+                        is_playing=current_room.playback.is_playing,
+                        position=0.0 if seek_pos > 0.5 else cur_pos,
+                        playback_rate=current_room.playback.playback_rate,
+                        updated_at=ts,
+                        updated_by=current_client.client_id,
+                    )
+                    await broadcast_room(
+                        current_room,
+                        {
+                            "type": "host_stream",
+                            "stream": new_hs.to_dict(),
+                            "playback": current_room.playback.to_dict(),
+                            "actorName": current_client.name,
+                        },
+                    )
+                except Exception as exc:
+                    await safe_send(ws, {"type": "host_stream_error", "message": str(exc)})
+
+            elif msg_type == "switch_sub_track":
+                hs = current_room.host_stream
+                if not hs:
+                    continue
+                sub_idx = int(data.get("subIndex") if data.get("subIndex") is not None else -1)
+                if sub_idx < 0 or sub_idx >= len(hs.subtitle_tracks):
+                    hs.active_sub = -1
+                    hs.subtitle_url = None
+                else:
+                    hs.active_sub = sub_idx
+                    hs.subtitle_url = hs.subtitle_tracks[sub_idx]["url"]
+                await broadcast_room(
+                    current_room,
+                    {
+                        "type": "host_subtitle",
+                        "streamId": hs.stream_id,
+                        "subtitleUrl": hs.subtitle_url,
+                        "subtitleTracks": hs.subtitle_tracks,
+                        "activeSub": hs.active_sub,
                     },
                 )
 
@@ -1138,7 +1357,116 @@ def build_http_response(
     return Response(status, reason, headers, body)
 
 
-def serve_static_file(file_path: Path, cache_control: str = "no-cache") -> Response:
+def _normalize_remote_video_url(raw_url: str) -> str:
+    """Convert Google Drive / Dropbox share URLs into direct downloadable stream URLs."""
+    u = raw_url.strip()
+    m = re.search(r"drive\.google\.com/(?:file/d/|open\?id=|uc\?id=)([A-Za-z0-9_-]{10,})", u)
+    if not m:
+        qs = parse_qs(urlparse(u).query)
+        if "drive.google.com" in u and "id" in qs:
+            file_id = qs["id"][0]
+        else:
+            file_id = None
+    else:
+        file_id = m.group(1)
+    if file_id:
+        return f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
+
+    if "dropbox.com/" in u:
+        if "dl=0" in u:
+            return u.replace("dl=0", "dl=1")
+        if "dl=1" not in u and "raw=1" not in u:
+            sep = "&" if "?" in u else "?"
+            return f"{u}{sep}dl=1"
+    return u
+
+
+def _is_safe_public_url(raw_url: str) -> bool:
+    try:
+        p = urlparse(raw_url)
+        if p.scheme not in ("http", "https") or not p.hostname:
+            return False
+        infos = socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == "https" else 80))
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def _proxy_fetch_sync(target_url: str, range_hdr: str | None) -> tuple[int, str, list[tuple[str, str]], bytes]:
+    resolved = _normalize_remote_video_url(target_url)
+    if not _is_safe_public_url(resolved):
+        return 403, "Forbidden", [("Content-Type", "text/plain; charset=utf-8")], b"Blocked URL"
+
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+    max_chunk = 1572864  # 1.5 MB bounded range chunk for smooth seeking & low RAM
+    req_range = range_hdr
+    if not req_range or not req_range.startswith("bytes="):
+        req_range = f"bytes=0-{max_chunk - 1}"
+    else:
+        spec = req_range[len("bytes="):].split(",")[0].strip()
+        s_str, _, e_str = spec.partition("-")
+        if s_str.isdigit():
+            start_b = int(s_str)
+            end_b = int(e_str) if e_str.isdigit() else start_b + max_chunk - 1
+            end_b = min(end_b, start_b + max_chunk - 1)
+            req_range = f"bytes={start_b}-{end_b}"
+
+    def _do_req(url_to_get: str, rng: str | None) -> urllib.response.addinfourl:
+        hdrs = {"User-Agent": "Mozilla/5.0 TwoGetherCinema/1.0"}
+        if rng:
+            hdrs["Range"] = rng
+        req = urllib.request.Request(url_to_get, headers=hdrs)
+        return opener.open(req, timeout=20)
+
+    try:
+        resp = _do_req(resolved, req_range)
+    except urllib.error.HTTPError as he:
+        if he.code == 416 and req_range:
+            resp = _do_req(resolved, None)
+        else:
+            return he.code, he.reason or "Error", [("Content-Type", "text/plain; charset=utf-8")], str(he).encode()
+
+    ctype = (resp.headers.get("Content-Type") or "video/mp4").split(";")[0].strip().lower()
+    if "text/html" in ctype and "drive.google" in target_url:
+        html_txt = resp.read(256 * 1024).decode("utf-8", errors="replace")
+        resp.close()
+        fid_m = re.search(r'name="id"\s+value="([^"]+)"', html_txt)
+        conf_m = re.search(r'name="confirm"\s+value="([^"]+)"', html_txt)
+        uuid_m = re.search(r'name="uuid"\s+value="([^"]+)"', html_txt)
+        if fid_m:
+            params = {"id": fid_m.group(1), "export": "download", "confirm": conf_m.group(1) if conf_m else "t"}
+            if uuid_m:
+                params["uuid"] = uuid_m.group(1)
+            retry_url = "https://drive.usercontent.google.com/download?" + urlencode(params)
+            if not _is_safe_public_url(retry_url):
+                return 403, "Forbidden", [("Content-Type", "text/plain; charset=utf-8")], b"Blocked"
+            resp = _do_req(retry_url, req_range)
+            ctype = (resp.headers.get("Content-Type") or "video/mp4").split(";")[0].strip().lower()
+
+    data = resp.read(max_chunk + 65536)
+    status = getattr(resp, "status", 200) or 200
+    reason = "Partial Content" if status == 206 else "OK"
+    out_ctype = "video/mp4" if ctype in ("", "application/octet-stream", "binary/octet-stream") else ctype
+    out_headers: list[tuple[str, str]] = [
+        ("Content-Type", out_ctype),
+        ("Content-Length", str(len(data))),
+        ("Accept-Ranges", "bytes"),
+        ("Cache-Control", "no-store"),
+        ("Access-Control-Allow-Origin", "*"),
+    ]
+    if resp.headers.get("Content-Range"):
+        out_headers.append(("Content-Range", resp.headers.get("Content-Range")))
+    resp.close()
+    return status, reason, out_headers, data
+
+
+def serve_static_file(file_path: Path, cache_control: str = "no-store, must-revalidate") -> Response:
     if not file_path.is_file():
         return build_http_response(404, "Not Found", b"Not Found", "text/plain; charset=utf-8")
     mime, _ = mimetypes.guess_type(str(file_path))
@@ -1306,6 +1634,19 @@ async def process_request(connection: ServerConnection, request: Request) -> Res
             ]
         )
         return Response(status_code, reason, headers, data)
+
+    if path == "/proxy":
+        qs = parse_qs(parsed.query)
+        raw_target = unquote((qs.get("url") or [""])[0]).strip()
+        if not raw_target:
+            return build_http_response(400, "Bad Request", b"Missing url parameter", "text/plain; charset=utf-8")
+        try:
+            st, reason, hdrs, body = await asyncio.to_thread(
+                _proxy_fetch_sync, raw_target, request.headers.get("Range")
+            )
+            return Response(st, reason, Headers(hdrs), body)
+        except Exception as exc:
+            return build_http_response(502, "Bad Gateway", f"Proxy error: {exc}".encode("utf-8"), "text/plain; charset=utf-8")
 
     if path.startswith("/streams/"):
         rel = path[len("/streams/"):]
