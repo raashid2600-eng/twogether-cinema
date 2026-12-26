@@ -1,8 +1,7 @@
 """
 TwoGether Desktop App
-Native Windows desktop shell (Edge WebView2) that embeds or connects to the
-TwoGether server and supports seamless switching between Local Host (Funnel/MKV)
-and Cloud Theater (Render).
+Riot-Client-inspired frameless splash launcher + native Edge WebView2
+TwoGether cinema window.
 """
 
 from __future__ import annotations
@@ -28,6 +27,263 @@ BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 ICON_PATH = BUNDLE_DIR / "static" / "twogether.ico"
 STORAGE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "TwoGetherCinema"
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+
+SPLASH_HTML = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #07060b; color: #f8fafc;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  }
+  .card {
+    position: relative; width: 100%; height: 100%;
+    display: flex; flex-direction: column; justify-content: space-between;
+    background: radial-gradient(circle at 50% 28%, #2a0d20 0%, #100a19 52%, #07060b 100%);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    overflow: hidden;
+  }
+  canvas#embers {
+    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1;
+  }
+  .beam {
+    position: absolute; left: 50%; top: 14%; width: 340px; height: 280px;
+    transform: translateX(-50%);
+    background: conic-gradient(from 180deg at 50% 0%, transparent 130deg, rgba(244,63,94,0.22) 172deg, rgba(251,146,60,0.18) 188deg, transparent 230deg);
+    filter: blur(18px); pointer-events: none; z-index: 1;
+    animation: beamPulse 3.6s ease-in-out infinite;
+  }
+  @keyframes beamPulse {
+    0%, 100% { opacity: 0.72; transform: translateX(-50%) scale(1); }
+    50% { opacity: 1; transform: translateX(-50%) scale(1.06); }
+  }
+  .topbar {
+    position: relative; z-index: 5;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 16px 8px;
+  }
+  .drag-area {
+    flex: 1; display: flex; align-items: center; gap: 10px;
+    -webkit-app-region: drag; cursor: move;
+  }
+  .brand-txt {
+    display: flex; flex-direction: column; line-height: 1.05;
+  }
+  .brand-txt strong {
+    font-size: 13.5px; font-weight: 800; letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .brand-txt span {
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em; color: #fb923c; margin-top: 2px;
+  }
+  .win-ctrls {
+    display: flex; align-items: center; gap: 4px;
+  }
+  .win-btn {
+    width: 28px; height: 28px; border: none; border-radius: 7px;
+    background: transparent; color: rgba(255,255,255,0.68);
+    font-size: 14px; cursor: pointer; display: grid; place-items: center;
+    transition: background 0.14s, color 0.14s;
+  }
+  .win-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
+  .win-btn.close:hover { background: #e11d48; color: #fff; }
+
+  .hero {
+    position: relative; z-index: 4; flex: 1;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 0 28px; text-align: center;
+  }
+  .screen-art {
+    width: 280px; height: 158px; border-radius: 16px;
+    background: linear-gradient(145deg, rgba(244,63,94,0.22), rgba(236,72,153,0.14), rgba(15,10,24,0.92));
+    border: 1px solid rgba(255,255,255,0.16);
+    box-shadow: 0 22px 55px rgba(244,63,94,0.28), inset 0 1px 0 rgba(255,255,255,0.25);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    position: relative; overflow: hidden;
+    animation: floatCard 3.2s ease-in-out infinite;
+  }
+  @keyframes floatCard {
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-5px); }
+  }
+  .screen-art::before {
+    content: ""; position: absolute; inset: -40% -20%;
+    background: linear-gradient(115deg, transparent 42%, rgba(255,255,255,0.14) 50%, transparent 58%);
+    animation: sheen 3s ease-in-out infinite;
+  }
+  @keyframes sheen {
+    0% { transform: translateX(-60%); }
+    100% { transform: translateX(60%); }
+  }
+  .play-emblem {
+    width: 62px; height: 62px; border-radius: 18px;
+    background: linear-gradient(135deg, #f43f5e 0%, #ec4899 55%, #fb923c 100%);
+    display: grid; place-items: center;
+    box-shadow: 0 12px 30px rgba(244,63,94,0.5);
+  }
+  .hero-title {
+    margin: 22px 0 6px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em;
+    background: linear-gradient(180deg, #ffffff 0%, #f3d6e4 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .hero-sub {
+    margin: 0; font-size: 12px; color: rgba(255,255,255,0.58); letter-spacing: 0.02em;
+  }
+  .mode-row {
+    margin-top: 16px; display: inline-flex; gap: 6px;
+    padding: 4px; border-radius: 999px;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);
+  }
+  .mode-pill {
+    border: none; border-radius: 999px; padding: 5px 11px; font-size: 11px; font-weight: 600;
+    color: rgba(255,255,255,0.65); background: transparent; cursor: pointer;
+    transition: all 0.15s;
+  }
+  .mode-pill.active {
+    background: linear-gradient(135deg, #f43f5e, #ec4899); color: #fff;
+    box-shadow: 0 4px 12px rgba(244,63,94,0.35);
+  }
+
+  .footer {
+    position: relative; z-index: 5;
+    padding: 18px 22px 0;
+    background: linear-gradient(180deg, transparent 0%, rgba(7,6,11,0.95) 35%);
+  }
+  .status-row {
+    display: flex; align-items: flex-end; justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .status-left {
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .status-kicker {
+    font-size: 11px; font-weight: 800; letter-spacing: 0.12em; color: #f8fafc;
+  }
+  .status-detail {
+    font-size: 11.5px; color: rgba(255,255,255,0.52); font-weight: 600;
+  }
+  .status-pct {
+    font-size: 22px; font-weight: 800; letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums; color: #f8fafc;
+  }
+  .progress-track {
+    width: calc(100% + 44px); margin-left: -22px; height: 6px;
+    background: rgba(255,255,255,0.09); overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%; width: 8%;
+    background: linear-gradient(90deg, #e11d48 0%, #f43f5e 50%, #fb923c 100%);
+    box-shadow: 0 0 14px rgba(244,63,94,0.7);
+    transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <canvas id="embers"></canvas>
+    <div class="beam"></div>
+
+    <div class="topbar">
+      <div class="drag-area pywebview-drag-region">
+        <svg viewBox="0 0 36 36" width="28" height="28" fill="none">
+          <defs>
+            <linearGradient id="g1" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#f43f5e"/><stop offset=".55" stop-color="#ec4899"/><stop offset="1" stop-color="#fb923c"/>
+            </linearGradient>
+          </defs>
+          <rect width="36" height="36" rx="10" fill="url(#g1)"/>
+          <path d="M18 27.2S9.5 21.8 9.5 15.6c0-3.4 2.6-5.8 5.6-5.8 1.8 0 3.1.9 3.9 2 .8-1.1 2.1-2 3.9-2 3 0 5.6 2.4 5.6 5.8 0 6.2-8.5 11.6-8.5 11.6Z" fill="#0d0914"/>
+          <path d="M16.2 14.2v6l5-3-5-3Z" fill="#f9a8d4"/>
+        </svg>
+        <div class="brand-txt">
+          <strong>TwoGether</strong>
+          <span>PRIVATE CINEMA</span>
+        </div>
+      </div>
+      <div class="win-ctrls">
+        <button class="win-btn" title="Minimize" onclick="window.pywebview?.api?.minimize()">&#8211;</button>
+        <button class="win-btn close" title="Close" onclick="window.pywebview?.api?.close()">&#10005;</button>
+      </div>
+    </div>
+
+    <div class="hero">
+      <div class="screen-art">
+        <div class="play-emblem">
+          <svg viewBox="0 0 36 36" width="34" height="34" fill="none">
+            <path d="M18 28.5S8 22.2 8 15c0-3.9 3-6.6 6.5-6.6 2.1 0 3.6 1 4.5 2.3.9-1.3 2.4-2.3 4.5-2.3 3.5 0 6.5 2.7 6.5 6.6 0 7.2-10 13.5-10 13.5Z" fill="#0d0914"/>
+            <path d="M15.8 13.5v7l6-3.5-6-3.5Z" fill="#fda4af"/>
+          </svg>
+        </div>
+      </div>
+      <h1 class="hero-title">Movie Night Awaits</h1>
+      <p class="hero-sub">Synced theater · Voice &amp; cam · Room MOON42</p>
+
+      <div class="mode-row">
+        <button id="mAuto" class="mode-pill active" onclick="setMode('auto')">Auto Host</button>
+        <button id="mCloud" class="mode-pill" onclick="setMode('cloud')">Cloud Online</button>
+        <button id="mLocal" class="mode-pill" onclick="setMode('local')">Local Only</button>
+      </div>
+    </div>
+
+    <div class="footer">
+      <div class="status-row">
+        <div class="status-left">
+          <span id="statusKicker" class="status-kicker">STARTING ENGINE</span>
+          <span id="statusDetail" class="status-detail">Preparing TwoGether Cinema…</span>
+        </div>
+        <span id="statusPct" class="status-pct">12%</span>
+      </div>
+      <div class="progress-track">
+        <div id="progressFill" class="progress-fill"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  function setMode(m) {
+    ['mAuto','mCloud','mLocal'].forEach(id => document.getElementById(id).classList.remove('active'));
+    const map = { auto: 'mAuto', cloud: 'mCloud', local: 'mLocal' };
+    document.getElementById(map[m] || 'mAuto').classList.add('active');
+    window.pywebview?.api?.choose_mode(m);
+  }
+  window.updateBoot = (kicker, detail, pct) => {
+    document.getElementById('statusKicker').textContent = kicker;
+    document.getElementById('statusDetail').textContent = detail;
+    document.getElementById('statusPct').textContent = pct + '%';
+    document.getElementById('progressFill').style.width = pct + '%';
+  };
+  const c = document.getElementById('embers');
+  const ctx = c.getContext('2d');
+  let pts = [];
+  function resize() { c.width = innerWidth; c.height = innerHeight; }
+  resize();
+  for (let i = 0; i < 28; i++) {
+    pts.push({
+      x: Math.random() * 430, y: Math.random() * 540,
+      r: 0.8 + Math.random() * 2, vx: (Math.random() - 0.5) * 0.35, vy: -0.25 - Math.random() * 0.55,
+      a: 0.25 + Math.random() * 0.55
+    });
+  }
+  function tick() {
+    ctx.clearRect(0, 0, c.width, c.height);
+    for (const p of pts) {
+      p.x += p.vx; p.y += p.vy;
+      if (p.y < -10) { p.y = c.height + 10; p.x = Math.random() * c.width; }
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(251, 113, 133, ${p.a})`;
+      ctx.fill();
+    }
+    requestAnimationFrame(tick);
+  }
+  tick();
+</script>
+</body>
+</html>
+"""
 
 
 def check_health(base_url: str, timeout: float = 1.6) -> dict | None:
@@ -87,6 +343,71 @@ def pick_initial_url(mode: str, local_base: str) -> str:
     return f"{local_base}/?room={DEFAULT_ROOM}"
 
 
+class SplashApi:
+    def __init__(self, initial_mode: str) -> None:
+        self.mode = initial_mode
+        self.cancelled = False
+        self.splash_win: webview.Window | None = None
+
+    def choose_mode(self, mode: str) -> None:
+        if mode in ("auto", "cloud", "local"):
+            self.mode = mode
+
+    def minimize(self) -> None:
+        if self.splash_win:
+            self.splash_win.minimize()
+
+    def close(self) -> None:
+        self.cancelled = True
+        if self.splash_win:
+            self.splash_win.destroy()
+
+
+def _safe_boot_ui(splash: webview.Window, kicker: str, detail: str, pct: int) -> None:
+    try:
+        splash.evaluate_js(
+            f"window.updateBoot && window.updateBoot({json.dumps(kicker)}, {json.dumps(detail)}, {pct});"
+        )
+    except Exception:
+        pass
+
+
+def boot_sequence(splash: webview.Window, main_win: webview.Window, api: SplashApi) -> None:
+    time.sleep(0.35)
+    if api.cancelled:
+        return
+    _safe_boot_ui(splash, "INITIALIZING", "Starting TwoGether media server…", 28)
+
+    local_base, _ = ensure_local_server()
+    if api.cancelled:
+        return
+    _safe_boot_ui(splash, "CONNECTING", "Checking live Funnel & Cloud link…", 64)
+
+    target_url = pick_initial_url(api.mode, local_base)
+    time.sleep(0.45)
+    if api.cancelled:
+        return
+
+    route_label = "Public Funnel ready" if "tail" in target_url else ("Cloud Theater ready" if "onrender" in target_url else "Local Host ready")
+    _safe_boot_ui(splash, "OPENING THEATER", f"{route_label} — Room {DEFAULT_ROOM}", 92)
+    main_win.load_url(target_url)
+    time.sleep(0.65)
+    if api.cancelled:
+        return
+
+    _safe_boot_ui(splash, "READY", "Welcome to TwoGether ♥", 100)
+    time.sleep(0.25)
+    if api.cancelled:
+        return
+
+    main_win.show()
+    time.sleep(0.15)
+    try:
+        splash.destroy()
+    except Exception:
+        pass
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="TwoGether — Private Cinema Desktop App")
     parser.add_argument("--cloud", action="store_true", help="Open Cloud Theater on Render")
@@ -95,10 +416,10 @@ def main() -> None:
     args = parser.parse_args()
 
     mode = "cloud" if args.cloud else ("local" if args.local else "auto")
-    local_base, started_here = ensure_local_server()
-    target_url = pick_initial_url(mode, local_base)
 
     if args.smoke_test:
+        local_base, started_here = ensure_local_server()
+        target_url = pick_initial_url(mode, local_base)
         health = check_health(local_base, timeout=2.0)
         print(json.dumps({
             "ok": bool(health),
@@ -109,17 +430,39 @@ def main() -> None:
         }))
         sys.exit(0 if health else 1)
 
-    webview.create_window(
+    api = SplashApi(mode)
+    splash = webview.create_window(
+        "TwoGether",
+        html=SPLASH_HTML,
+        js_api=api,
+        width=430,
+        height=540,
+        resizable=False,
+        frameless=True,
+        easy_drag=False,
+        background_color="#07060b",
+    )
+    api.splash_win = splash
+
+    main_win = webview.create_window(
         "TwoGether — Private Cinema",
-        url=target_url,
+        html="<html><body style='margin:0;background:#07060b;'></body></html>",
         width=1360,
         height=840,
         min_size=(940, 620),
+        hidden=True,
         background_color="#07060b",
         text_select=True,
     )
 
+    def on_main_closed() -> None:
+        api.cancelled = True
+
+    main_win.events.closed += on_main_closed
+
     webview.start(
+        boot_sequence,
+        args=(splash, main_win, api),
         gui="edgechromium",
         private_mode=False,
         storage_path=str(STORAGE_DIR),
