@@ -1201,6 +1201,15 @@ async def handle_ws(ws: ServerConnection) -> None:
                 await safe_send(ws, {"type": "social_toast", "message": "Room members updated"})
                 continue
 
+            if msg_type == "room_forget":
+                if not ws_user:
+                    continue
+                code = normalize_room_code(str(data.get("roomCode") or ""))
+                if code:
+                    store.forget_saved_room(ws_user["id"], code)
+                    await push_social_to_users([ws_user["id"]])
+                continue
+
             if msg_type == "social_refresh":
                 if ws_user:
                     await safe_send(ws, {"type": "social_state", "user": ws_user, **build_social_snapshot(ws_user["id"])})
@@ -1248,6 +1257,8 @@ async def handle_ws(ws: ServerConnection) -> None:
 
                 if rmeta is None:
                     rmeta = store.ensure_or_claim_room(code, ws_user["id"], access_mode="friends")
+                else:
+                    store.record_saved_room(ws_user["id"], code)
 
                 name = ws_user["displayName"] or ws_user["username"]
 

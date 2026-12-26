@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20" />
+  <link rel="stylesheet" href="/static/styles.css?v=21" />
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true">
@@ -167,7 +167,7 @@
       <nav class="home-tabs" role="tablist" aria-label="Home navigation">
         <button id="hubTabRoomsBtn" type="button" class="home-tab active" role="tab">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9Z"/></svg>
-          <span>Create or Join Room</span>
+          <span>Rooms</span>
         </button>
         <button id="hubTabFriendsBtn" type="button" class="home-tab" role="tab">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -191,61 +191,57 @@
     </header>
 
     <main class="home-body">
-      <!-- TAB 1: CREATE OR JOIN ROOM -->
+      <!-- TAB 1: SAVED ROOMS + CREATE OR JOIN -->
       <section id="hubPaneRooms" class="home-pane">
-        <div class="home-pane-head">
+        <div class="home-pane-head rooms-head-row">
           <div>
-            <div class="empty-kicker">SCREENING ROOMS</div>
-            <h2>Create or Join a Room</h2>
+            <div class="empty-kicker">YOUR SCREENING ROOMS</div>
+            <h2>Saved Rooms</h2>
+          </div>
+          <div class="rooms-top-actions">
+            <form id="joinByCodeForm" class="quick-join-form">
+              <input id="joinRoomCodeInput" type="text" maxlength="16" placeholder="Join by code (e.g. MOON42)" required />
+              <button type="submit" id="joinRoomByCodeBtn" class="btn btn-soft btn-xs">Join →</button>
+            </form>
+            <button id="toggleCreateRoomBtn" type="button" class="btn btn-primary">+ Create New Room</button>
           </div>
         </div>
 
         <div id="homeJoinError" class="auth-error hidden"></div>
 
-        <div class="home-two-col">
-          <div class="home-card">
-            <h3>Create a Room</h3>
-            <p class="home-sub">Set whether friends can walk in anytime, only selected members can enter, or lock it completely.</p>
-            <form id="createRoomForm" class="lobby-form">
-              <label class="field">
-                <span>Room Code <small>(leave blank for random)</small></span>
-                <div class="code-row">
-                  <input id="createRoomCodeInput" type="text" maxlength="16" placeholder="MOON42" autocomplete="off" />
-                  <button type="button" id="homeRandomCodeBtn" class="btn btn-ghost btn-xs">Shuffle</button>
-                </div>
-              </label>
-              <label class="field">
-                <span>Room Label <small>(optional)</small></span>
-                <input id="createRoomTitleInput" type="text" maxlength="40" placeholder="Date Night Cinema" />
-              </label>
-              <label class="field">
-                <span>Room Permission</span>
-                <select id="createRoomAccessSelect" class="home-select">
-                  <option value="friends">🔓 Friends Can Join Anytime</option>
-                  <option value="members">👥 Room Members Only</option>
-                  <option value="locked">🔒 Locked (Only You)</option>
-                </select>
-              </label>
-              <button type="submit" id="createRoomBtn" class="btn btn-primary btn-block">Create &amp; Enter Room →</button>
-            </form>
-          </div>
+        <div id="myRoomsList" class="saved-rooms-grid">
+          <div class="home-empty-hint">No saved rooms yet. Create one below to get started!</div>
+        </div>
 
-          <div class="home-card">
-            <h3>Join Room by Code</h3>
-            <p class="home-sub">Have a room code from a friend? Enter it below (access depends on the host's room lock).</p>
-            <form id="joinByCodeForm" class="lobby-form">
-              <label class="field">
-                <span>Room Code</span>
-                <input id="joinRoomCodeInput" type="text" maxlength="16" placeholder="Enter room code e.g. MOON42" required />
-              </label>
-              <button type="submit" id="joinRoomByCodeBtn" class="btn btn-soft btn-block">Join Room →</button>
-            </form>
-
-            <div class="home-subhead">Your Saved &amp; Member Rooms</div>
-            <div id="myRoomsList" class="home-list">
-              <div class="home-empty-hint">Rooms you create or join as a member appear here.</div>
+        <div id="createRoomCard" class="home-card" style="margin-top:18px;">
+          <div class="rooms-card-head">
+            <div>
+              <h3>Create a Room</h3>
+              <p class="home-sub" style="margin-bottom:0;">Friends &amp; room members share unified access — open for friends anytime, or locked.</p>
             </div>
+            <button id="closeCreateRoomBtn" type="button" class="btn btn-ghost btn-xs">✕</button>
           </div>
+          <form id="createRoomForm" class="create-room-inline">
+            <label class="field">
+              <span>Room Code <small>(blank = random)</small></span>
+              <div class="code-row">
+                <input id="createRoomCodeInput" type="text" maxlength="16" placeholder="MOON42" autocomplete="off" />
+                <button type="button" id="homeRandomCodeBtn" class="btn btn-ghost btn-xs">Shuffle</button>
+              </div>
+            </label>
+            <label class="field">
+              <span>Room Name <small>(optional)</small></span>
+              <input id="createRoomTitleInput" type="text" maxlength="40" placeholder="Date Night Cinema" />
+            </label>
+            <label class="field">
+              <span>Room Permission</span>
+              <select id="createRoomAccessSelect" class="home-select">
+                <option value="friends">🔓 Friends &amp; Members Open</option>
+                <option value="locked">🔒 Locked (Only You)</option>
+              </select>
+            </label>
+            <button type="submit" id="createRoomBtn" class="btn btn-primary" style="align-self:end;height:42px;">Create &amp; Enter →</button>
+          </form>
         </div>
       </section>
 
@@ -311,8 +307,8 @@
           </div>
 
           <div class="home-card">
-            <h3>Trusted Room Members</h3>
-            <p class="home-sub">Make a friend a permanent member of your room so they can join anytime your room is open or set to Members Only.</p>
+            <h3>Friends &amp; Room Members</h3>
+            <p class="home-sub">Friends and room members are synced — any friend can join your open rooms anytime, unless you lock the room.</p>
             <div class="lobby-form">
               <label class="field">
                 <span>Select Room</span>
@@ -320,11 +316,11 @@
               </label>
               <div class="friend-add-row">
                 <input id="addMemberInput" type="text" maxlength="24" placeholder="Friend @username" />
-                <button id="addMemberBtn" type="button" class="btn btn-soft">Add Member</button>
+                <button id="addMemberBtn" type="button" class="btn btn-soft">Add to Room</button>
               </div>
             </div>
             <div id="profileMembersList" class="home-list" style="margin-top:12px;">
-              <div class="home-empty-hint">Create a room first, then add friends as room members.</div>
+              <div class="home-empty-hint">Friends can automatically join open rooms; add extra usernames here anytime.</div>
             </div>
           </div>
         </div>
@@ -828,8 +824,7 @@
         <label class="field">
           <span>Who can join this room?</span>
           <select id="modalAccessSelect" class="home-select">
-            <option value="friends">🔓 Friends Can Join Anytime</option>
-            <option value="members">👥 Room Members Only</option>
+            <option value="friends">🔓 Friends &amp; Members Open</option>
             <option value="locked">🔒 Locked (Block New Joins)</option>
           </select>
         </label>
@@ -856,6 +851,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
-  <script src="/static/app.js?v=20"></script>
+  <script src="/static/app.js?v=21"></script>
 </body>
 </html>

@@ -36,6 +36,9 @@
   const hubPaneFriends = document.getElementById('hubPaneFriends');
   const hubPaneProfile = document.getElementById('hubPaneProfile');
 
+  const createRoomCard = document.getElementById('createRoomCard');
+  const toggleCreateRoomBtn = document.getElementById('toggleCreateRoomBtn');
+  const closeCreateRoomBtn = document.getElementById('closeCreateRoomBtn');
   const createRoomForm = document.getElementById('createRoomForm');
   const createRoomCodeInput = document.getElementById('createRoomCodeInput');
   const homeRandomCodeBtn = document.getElementById('homeRandomCodeBtn');
@@ -603,6 +606,7 @@
   createRoomForm?.addEventListener('submit', (e) => {
     e.preventDefault();
     homeJoinError?.classList.add('hidden');
+    createCardOpenedManually = false;
     const rawCode = (createRoomCodeInput?.value.trim() || randomRoomCode())
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, '')
@@ -664,9 +668,23 @@
     modalAddMemberInput.value = '';
   });
 
+  let createCardOpenedManually = false;
+
+  toggleCreateRoomBtn?.addEventListener('click', () => {
+    createCardOpenedManually = !createCardOpenedManually;
+    createRoomCard?.classList.toggle('hidden', !createCardOpenedManually);
+    if (createCardOpenedManually) {
+      createRoomCodeInput?.focus();
+    }
+  });
+
+  closeCreateRoomBtn?.addEventListener('click', () => {
+    createCardOpenedManually = false;
+    createRoomCard?.classList.add('hidden');
+  });
+
   function accessBadgeHtml(mode) {
     if (mode === 'locked') return '<span class="perm-badge locked">🔒 Locked</span>';
-    if (mode === 'members') return '<span class="perm-badge">👥 Members Only</span>';
     return '<span class="perm-badge open">🔓 Friends Open</span>';
   }
 
@@ -699,35 +717,57 @@
       friendsReqBadge.classList.toggle('hidden', reqCount === 0);
     }
 
-    // My & Member Rooms
+    // Auto-show Create Room card only when user has 0 saved rooms or clicked + Create New Room
+    if (createRoomCard) {
+      const showCreate = state.myRooms.length === 0 || createCardOpenedManually;
+      createRoomCard.classList.toggle('hidden', !showCreate);
+    }
+
+    // Saved Rooms Grid (clickable cards right at top)
     if (myRoomsList) {
       if (!state.myRooms.length) {
-        myRoomsList.innerHTML = '<div class="home-empty-hint">No saved rooms yet. Create one on the left!</div>';
+        myRoomsList.innerHTML = '<div class="home-empty-hint" style="grid-column:1/-1;">No saved rooms yet. Create one below — once created, it stays saved right here!</div>';
       } else {
         myRoomsList.innerHTML = '';
         state.myRooms.forEach((rm) => {
-          const row = document.createElement('div');
-          row.className = 'home-row';
-          const liveNote = rm.liveCount > 0 ? `${rm.liveCount} watching${rm.activeMedia ? ` · ${rm.activeMedia}` : ''}` : `Owner @${rm.ownerUsername}`;
-          row.innerHTML = `
-            <div class="home-row-left">
-              <div class="home-row-meta">
-                <strong>${escapeHtml(rm.title)} (${escapeHtml(rm.roomCode)})</strong>
-                <span>${escapeHtml(liveNote)}</span>
+          const card = document.createElement('div');
+          card.className = 'saved-room-card';
+          const liveNote = rm.liveCount > 0
+            ? `● ${rm.liveCount} watching${rm.activeMedia ? ` · ${rm.activeMedia}` : ''}`
+            : `Owner @${rm.ownerUsername}`;
+          const canEnter = rm.isOwner || rm.canJoin !== false;
+          card.innerHTML = `
+            <div>
+              <div class="saved-room-top">
+                <span class="saved-room-code">${escapeHtml(rm.roomCode)}</span>
+                ${accessBadgeHtml(rm.accessMode)}
               </div>
+              <h3 class="saved-room-title">${escapeHtml(rm.title)}</h3>
+              <div class="saved-room-meta">${escapeHtml(liveNote)}</div>
             </div>
-            <div class="home-row-actions">
-              ${accessBadgeHtml(rm.accessMode)}
-              ${rm.isOwner ? `<button type="button" class="btn btn-ghost btn-xs toggle-lock-btn">${rm.accessMode === 'locked' ? 'Unlock' : 'Lock'}</button>` : ''}
-              <button type="button" class="btn btn-primary btn-xs open-room-btn">Open →</button>
+            <div class="saved-room-foot">
+              <div style="display:flex;gap:6px;">
+                ${rm.isOwner ? `<button type="button" class="btn btn-ghost btn-xs toggle-lock-btn">${rm.accessMode === 'locked' ? 'Unlock' : 'Lock'}</button>` : ''}
+                <button type="button" class="btn btn-ghost btn-xs forget-room-btn" title="Remove from saved list">✕</button>
+              </div>
+              ${canEnter
+                ? `<button type="button" class="btn btn-primary btn-xs open-room-btn">Enter Room →</button>`
+                : `<button type="button" class="btn btn-soft btn-xs" disabled>🔒 Locked</button>`}
             </div>
           `;
-          row.querySelector('.open-room-btn').addEventListener('click', () => enterRoom(rm.roomCode));
-          row.querySelector('.toggle-lock-btn')?.addEventListener('click', () => {
+          card.addEventListener('click', (e) => {
+            if (e.target.closest('button')) return;
+            if (canEnter) enterRoom(rm.roomCode);
+          });
+          card.querySelector('.open-room-btn')?.addEventListener('click', () => enterRoom(rm.roomCode));
+          card.querySelector('.toggle-lock-btn')?.addEventListener('click', () => {
             const next = rm.accessMode === 'locked' ? 'friends' : 'locked';
             sendWs({ type: 'room_set_access', roomCode: rm.roomCode, accessMode: next });
           });
-          myRoomsList.appendChild(row);
+          card.querySelector('.forget-room-btn')?.addEventListener('click', () => {
+            sendWs({ type: 'room_forget', roomCode: rm.roomCode });
+          });
+          myRoomsList.appendChild(card);
         });
       }
     }
@@ -790,7 +830,7 @@
             if (f.canJoin) {
               actionHtml = `${accessBadgeHtml(f.roomAccessMode)} <button type="button" class="btn btn-primary btn-xs join-friend-btn">Join Room →</button>`;
             } else {
-              actionHtml = `<span class="perm-badge locked">🔒 ${f.roomAccessMode === 'members' ? 'Members Only' : 'Locked'}</span>`;
+              actionHtml = `<span class="perm-badge locked">🔒 Locked</span>`;
             }
           }
           row.innerHTML = `
@@ -867,7 +907,6 @@
     roomAccessBtn.classList.remove('hidden');
     const labels = {
       friends: '🔓 Friends Open',
-      members: '👥 Members Only',
       locked: '🔒 Room Locked',
     };
     roomAccessLabel.textContent = labels[rs.accessMode] || '🔓 Friends Open';
