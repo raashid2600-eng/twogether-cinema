@@ -133,20 +133,6 @@ SPLASH_HTML = r"""<!DOCTYPE html>
   .hero-sub {
     margin: 0; font-size: 12px; color: rgba(255,255,255,0.58); letter-spacing: 0.02em;
   }
-  .mode-row {
-    margin-top: 16px; display: inline-flex; gap: 6px;
-    padding: 4px; border-radius: 999px;
-    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);
-  }
-  .mode-pill {
-    border: none; border-radius: 999px; padding: 5px 11px; font-size: 11px; font-weight: 600;
-    color: rgba(255,255,255,0.65); background: transparent; cursor: pointer;
-    transition: all 0.15s;
-  }
-  .mode-pill.active {
-    background: linear-gradient(135deg, #f43f5e, #ec4899); color: #fff;
-    box-shadow: 0 4px 12px rgba(244,63,94,0.35);
-  }
 
   .footer {
     position: relative; z-index: 5;
@@ -221,12 +207,6 @@ SPLASH_HTML = r"""<!DOCTYPE html>
       </div>
       <h1 class="hero-title">Movie Night Awaits</h1>
       <p class="hero-sub">Synced theater · Voice &amp; cam · Room MOON42</p>
-
-      <div class="mode-row">
-        <button id="mAuto" class="mode-pill active" onclick="setMode('auto')">Auto Host</button>
-        <button id="mCloud" class="mode-pill" onclick="setMode('cloud')">Cloud Online</button>
-        <button id="mLocal" class="mode-pill" onclick="setMode('local')">Local Only</button>
-      </div>
     </div>
 
     <div class="footer">
@@ -244,12 +224,6 @@ SPLASH_HTML = r"""<!DOCTYPE html>
   </div>
 
 <script>
-  function setMode(m) {
-    ['mAuto','mCloud','mLocal'].forEach(id => document.getElementById(id).classList.remove('active'));
-    const map = { auto: 'mAuto', cloud: 'mCloud', local: 'mLocal' };
-    document.getElementById(map[m] || 'mAuto').classList.add('active');
-    window.pywebview?.api?.choose_mode(m);
-  }
   window.updateBoot = (kicker, detail, pct) => {
     document.getElementById('statusKicker').textContent = kicker;
     document.getElementById('statusDetail').textContent = detail;
@@ -377,22 +351,18 @@ def attach_native_permissions(win: webview.Window) -> bool:
 
 class SplashApi:
     def __init__(self, initial_mode: str) -> None:
-        self.mode = initial_mode
-        self.cancelled = False
-        self.splash_win: webview.Window | None = None
-
-    def choose_mode(self, mode: str) -> None:
-        if mode in ("auto", "cloud", "local"):
-            self.mode = mode
+        self._mode = initial_mode
+        self._cancelled = False
+        self._splash_win: webview.Window | None = None
 
     def minimize(self) -> None:
-        if self.splash_win:
-            self.splash_win.minimize()
+        if self._splash_win:
+            self._splash_win.minimize()
 
     def close(self) -> None:
-        self.cancelled = True
-        if self.splash_win:
-            self.splash_win.destroy()
+        self._cancelled = True
+        if self._splash_win:
+            self._splash_win.destroy()
 
 
 def _safe_boot_ui(splash: webview.Window, kicker: str, detail: str, pct: int) -> None:
@@ -406,18 +376,18 @@ def _safe_boot_ui(splash: webview.Window, kicker: str, detail: str, pct: int) ->
 
 def boot_sequence(splash: webview.Window, main_win: webview.Window, api: SplashApi) -> None:
     time.sleep(0.35)
-    if api.cancelled:
+    if api._cancelled:
         return
     _safe_boot_ui(splash, "INITIALIZING", "Starting TwoGether media server…", 28)
 
     local_base, _ = ensure_local_server()
-    if api.cancelled:
+    if api._cancelled:
         return
     _safe_boot_ui(splash, "CONNECTING", "Checking live Funnel & Cloud link…", 64)
 
-    target_url = pick_initial_url(api.mode, local_base)
+    target_url = pick_initial_url(api._mode, local_base)
     time.sleep(0.45)
-    if api.cancelled:
+    if api._cancelled:
         return
 
     route_label = "Public Funnel ready" if "publicBase" in target_url else ("Cloud Theater ready" if "onrender" in target_url else "Local Host ready")
@@ -428,12 +398,12 @@ def boot_sequence(splash: webview.Window, main_win: webview.Window, api: SplashA
         time.sleep(0.1)
     main_win.load_url(target_url)
     time.sleep(0.65)
-    if api.cancelled:
+    if api._cancelled:
         return
 
     _safe_boot_ui(splash, "READY", "Welcome to TwoGether ♥", 100)
     time.sleep(0.25)
-    if api.cancelled:
+    if api._cancelled:
         return
 
     main_win.show()
@@ -442,6 +412,19 @@ def boot_sequence(splash: webview.Window, main_win: webview.Window, api: SplashA
         splash.destroy()
     except Exception:
         pass
+
+
+def get_centered_rect(w: int, h: int) -> tuple[int, int, int, int]:
+    try:
+        s = webview.screens[0]
+        sw, sh = int(s.width), int(s.height)
+    except Exception:
+        sw, sh = 1536, 864
+    ww = min(w, max(400, sw - 40))
+    wh = min(h, max(400, sh - 48))
+    x = max(0, (sw - ww) // 2)
+    y = max(0, (sh - wh) // 2 - 12)
+    return ww, wh, x, y
 
 
 def main() -> None:
@@ -466,25 +449,32 @@ def main() -> None:
         }))
         sys.exit(0 if health else 1)
 
+    sp_w, sp_h, sp_x, sp_y = get_centered_rect(430, 520)
+    mw_w, mw_h, mw_x, mw_y = get_centered_rect(1340, 820)
+
     api = SplashApi(mode)
     splash = webview.create_window(
         "TwoGether",
         html=SPLASH_HTML,
         js_api=api,
-        width=430,
-        height=540,
+        width=sp_w,
+        height=sp_h,
+        x=sp_x + 7,
+        y=sp_y + 12,
         resizable=False,
         frameless=True,
         easy_drag=False,
         background_color="#07060b",
     )
-    api.splash_win = splash
+    api._splash_win = splash
 
     main_win = webview.create_window(
         "TwoGether — Private Cinema",
         html="<html><body style='margin:0;background:#07060b;'></body></html>",
-        width=1360,
-        height=840,
+        width=mw_w,
+        height=mw_h,
+        x=mw_x,
+        y=mw_y,
         min_size=(940, 620),
         hidden=True,
         background_color="#07060b",
@@ -492,7 +482,7 @@ def main() -> None:
     )
 
     def on_main_closed() -> None:
-        api.cancelled = True
+        api._cancelled = True
 
     main_win.events.closed += on_main_closed
 
