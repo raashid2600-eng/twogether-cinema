@@ -308,15 +308,42 @@ def ensure_local_server() -> tuple[str, bool]:
     return base, True
 
 
-def pick_initial_url(mode: str, local_base: str) -> str:
+def resolve_launch_target(mode: str) -> tuple[str, str, bool, dict | None]:
+    """Return (target_url, local_base, started_here, health) handling host vs partner PCs automatically."""
     if mode == "cloud":
-        return f"{CLOUD_BASE_URL}/?room={DEFAULT_ROOM}&desktop=1"
+        health = check_health(CLOUD_BASE_URL, timeout=2.5)
+        return f"{CLOUD_BASE_URL}/?room={DEFAULT_ROOM}&desktop=1", CLOUD_BASE_URL, False, health
+
     if mode == "local":
-        return f"{local_base}/?room={DEFAULT_ROOM}&desktop=1"
-    if check_health(FUNNEL_BASE_URL, timeout=1.8):
+        local_base, started_here = ensure_local_server()
+        return f"{local_base}/?room={DEFAULT_ROOM}&desktop=1", local_base, started_here, check_health(local_base, timeout=1.5)
+
+    remote_before = check_health(FUNNEL_BASE_URL, timeout=1.8)
+    local_existing = check_health("http://127.0.0.1:8000", timeout=0.9)
+
+    if remote_before:
+        remote_id = remote_before.get("instanceId")
+        if local_existing and remote_id and local_existing.get("instanceId") == remote_id:
+            pub = urllib.parse.quote(FUNNEL_BASE_URL, safe="")
+            return f"http://127.0.0.1:8000/?room={DEFAULT_ROOM}&publicBase={pub}&desktop=1", "http://127.0.0.1:8000", False, local_existing
+        # Host Funnel is already live on another machine -> connect directly as partner
+        return f"{FUNNEL_BASE_URL}/?room={DEFAULT_ROOM}&desktop=1", FUNNEL_BASE_URL, False, remote_before
+
+    if local_existing:
+        return f"http://127.0.0.1:8000/?room={DEFAULT_ROOM}&desktop=1", "http://127.0.0.1:8000", False, local_existing
+
+    local_base, started_here = ensure_local_server()
+    local_health = check_health(local_base, timeout=1.2)
+    remote_after = check_health(FUNNEL_BASE_URL, timeout=1.8)
+    if remote_after and local_health and remote_after.get("instanceId") and remote_after.get("instanceId") == local_health.get("instanceId"):
         pub = urllib.parse.quote(FUNNEL_BASE_URL, safe="")
-        return f"{local_base}/?room={DEFAULT_ROOM}&publicBase={pub}&desktop=1"
-    return f"{local_base}/?room={DEFAULT_ROOM}&desktop=1"
+        return f"{local_base}/?room={DEFAULT_ROOM}&publicBase={pub}&desktop=1", local_base, started_here, local_health
+
+    cloud_health = check_health(CLOUD_BASE_URL, timeout=2.5)
+    if cloud_health:
+        return f"{CLOUD_BASE_URL}/?room={DEFAULT_ROOM}&desktop=1", CLOUD_BASE_URL, started_here, cloud_health
+
+    return f"{local_base}/?room={DEFAULT_ROOM}&desktop=1", local_base, started_here, local_health
 
 
 _PERM_REFS: list = []
@@ -577,19 +604,20 @@ def boot_sequence(splash: webview.Window, main_win: webview.Window, api: SplashA
     time.sleep(0.35)
     if api._cancelled:
         return
-    _safe_boot_ui(splash, "INITIALIZING", "Starting TwoGether media server…", 28)
+    _safe_boot_ui(splash, "CONNECTING", "Finding live TwoGether theater…", 38)
 
-    local_base, _ = ensure_local_server()
+    target_url, _, _, _ = resolve_launch_target(api._mode)
     if api._cancelled:
         return
-    _safe_boot_ui(splash, "CONNECTING", "Checking live Funnel & Cloud link…", 64)
-
-    target_url = pick_initial_url(api._mode, local_base)
-    time.sleep(0.45)
+    _safe_boot_ui(splash, "SYNCING", "Connecting to Room MOON42…", 72)
+    time.sleep(0.35)
     if api._cancelled:
         return
 
-    route_label = "Public Funnel ready" if "publicBase" in target_url else ("Cloud Theater ready" if "onrender" in target_url else "Local Host ready")
+    route_label = (
+        "Public Funnel ready" if ("publicBase" in target_url or FUNNEL_BASE_URL in target_url)
+        else ("Cloud Theater ready" if "onrender" in target_url else "Local Host ready")
+    )
     _safe_boot_ui(splash, "OPENING THEATER", f"{route_label} — Room {DEFAULT_ROOM}", 92)
     for _ in range(15):
         if attach_native_permissions(main_win):
@@ -636,9 +664,7 @@ def main() -> None:
     mode = "cloud" if args.cloud else ("local" if args.local else "auto")
 
     if args.smoke_test:
-        local_base, started_here = ensure_local_server()
-        target_url = pick_initial_url(mode, local_base)
-        health = check_health(local_base, timeout=2.0)
+        target_url, local_base, started_here, health = resolve_launch_target(mode)
         print(json.dumps({
             "ok": bool(health),
             "targetUrl": target_url,

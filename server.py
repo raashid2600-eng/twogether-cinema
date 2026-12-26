@@ -34,6 +34,8 @@ from websockets.asyncio.server import Request, Response, ServerConnection, serve
 from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 
+SERVER_INSTANCE_ID = secrets.token_hex(8)
+
 BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 STATIC_DIR = BASE_DIR / "static"
 BIN_DIR = BASE_DIR / "bin"
@@ -1508,6 +1510,7 @@ async def process_request(connection: ServerConnection, request: Request) -> Res
                 "ffmpeg": bool(FFMPEG_BIN),
                 "encoder": H264_ENCODER_ARGS[1] if len(H264_ENCODER_ARGS) > 1 else None,
                 "serverTime": now_ms(),
+                "instanceId": SERVER_INSTANCE_ID,
             }
         ).encode("utf-8")
         return build_http_response(200, "OK", payload, "application/json; charset=utf-8")
