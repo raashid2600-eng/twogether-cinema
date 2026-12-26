@@ -80,9 +80,9 @@ def detect_h264_encoder() -> list[str]:
         )
         # Test hardware encoders quickly before picking libx264
         for enc, extra in (
-            ("h264_nvenc", ["-preset", "p4", "-cq", "25"]),
-            ("h264_qsv", ["-preset", "veryfast", "-global_quality", "25"]),
-            ("h264_amf", ["-quality", "speed", "-rc", "cqp", "-qp_i", "24", "-qp_p", "24"]),
+            ("h264_nvenc", ["-preset", "p4", "-rc", "vbr", "-cq", "26", "-b:v", "1250k"]),
+            ("h264_qsv", ["-preset", "veryfast", "-b:v", "1250k"]),
+            ("h264_amf", ["-quality", "speed", "-rc", "vbr_peak", "-b:v", "1250k"]),
         ):
             if enc in out:
                 probe = subprocess.run(
@@ -483,28 +483,35 @@ async def start_host_stream(
     stream_dir = STREAM_ROOT / stream_id
     stream_dir.mkdir(parents=True, exist_ok=True)
 
+    raw_bitrate = 0
+    try:
+        raw_bitrate = int((v_stream or {}).get("bit_rate") or fmt.get("bit_rate") or 0)
+    except (ValueError, TypeError):
+        raw_bitrate = 0
+
     can_copy_video = (
         seek_start <= 0.5
         and v_stream is not None
         and v_stream.get("codec_name") == "h264"
         and v_stream.get("pix_fmt") in ("yuv420p", "yuvj420p")
+        and 0 < raw_bitrate <= 1_800_000
     )
 
     video_args = (
         ["-c:v", "copy"]
         if can_copy_video
         else [
-            "-vf", "format=yuv420p",
+            "-vf", "scale='min(1280,iw)':-2,format=yuv420p",
             *H264_ENCODER_ARGS,
-            "-maxrate", "2400k",
-            "-bufsize", "4800k",
-            "-g", "48",
-            "-keyint_min", "48",
+            "-maxrate", "1550k",
+            "-bufsize", "3100k",
+            "-g", "96",
+            "-keyint_min", "96",
         ]
     )
 
     audio_args = (
-        ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2"]
+        ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "112k", "-ar", "48000", "-ac", "2"]
         if a_stream is not None
         else ["-an"]
     )
@@ -530,7 +537,7 @@ async def start_host_stream(
         "-muxdelay", "0",
         "-muxpreload", "0",
         "-f", "hls",
-        "-hls_time", "2",
+        "-hls_time", "4",
         "-hls_list_size", "0",
         "-hls_playlist_type", "event",
         "-hls_flags", "independent_segments+temp_file",
@@ -1468,7 +1475,21 @@ def _proxy_fetch_sync(target_url: str, range_hdr: str | None) -> tuple[int, str,
     return status, reason, out_headers, data
 
 
-def serve_static_file(file_path: Path, cache_control: str = "no-store, must-revalidate") -> Response:
+def _read_bytes_retry(file_path: Path, attempts: int = 10) -> bytes:
+    """Read file tolerating brief Windows atomic-rename locks from ffmpeg."""
+    last_err: Exception | None = None
+    for idx in range(attempts):
+        try:
+            return file_path.read_bytes()
+        except PermissionError as exc:
+            last_err = exc
+            time.sleep(0.025 * (idx + 1))
+    if last_err:
+        raise last_err
+    return file_path.read_bytes()
+
+
+async def serve_static_file_async(file_path: Path, cache_control: str = "no-store, must-revalidate") -> Response:
     if not file_path.is_file():
         return build_http_response(404, "Not Found", b"Not Found", "text/plain; charset=utf-8")
     mime, _ = mimetypes.guess_type(str(file_path))
@@ -1491,7 +1512,17 @@ def serve_static_file(file_path: Path, cache_control: str = "no-store, must-reva
     elif mime.startswith("text/"):
         mime = f"{mime}; charset=utf-8"
 
-    data = file_path.read_bytes()
+    try:
+        data = await asyncio.to_thread(_read_bytes_retry, file_path)
+    except PermissionError:
+        headers = Headers([
+            ("Content-Type", "text/plain; charset=utf-8"),
+            ("Retry-After", "1"),
+            ("Cache-Control", "no-store"),
+        ])
+        return Response(503, "Service Unavailable", headers, b"Stream updating, retry shortly")
+    except FileNotFoundError:
+        return build_http_response(404, "Not Found", b"Not Found", "text/plain; charset=utf-8")
     return build_http_response(200, "OK", data, mime, cache_control=cache_control)
 
 
@@ -1516,13 +1547,13 @@ async def process_request(connection: ServerConnection, request: Request) -> Res
         return build_http_response(200, "OK", payload, "application/json; charset=utf-8")
 
     if path == "/" or path.startswith("/room/"):
-        return serve_static_file(STATIC_DIR / "index.html")
+        return await serve_static_file_async(STATIC_DIR / "index.html")
 
     if path == "/manifest.webmanifest":
-        return serve_static_file(STATIC_DIR / "manifest.webmanifest")
+        return await serve_static_file_async(STATIC_DIR / "manifest.webmanifest")
 
     if path == "/sw.js":
-        return serve_static_file(STATIC_DIR / "sw.js", cache_control="no-cache")
+        return await serve_static_file_async(STATIC_DIR / "sw.js", cache_control="no-cache")
 
     if path == "/robots.txt":
         host_hdr = request.headers.get("Host", "localhost:8000")
@@ -1547,7 +1578,7 @@ async def process_request(connection: ServerConnection, request: Request) -> Res
         static_root = STATIC_DIR.resolve()
         if static_root not in candidate.parents and candidate != static_root:
             return build_http_response(403, "Forbidden", b"Forbidden", "text/plain; charset=utf-8")
-        return serve_static_file(candidate)
+        return await serve_static_file_async(candidate)
 
     if path == "/extension.zip":
         if not EXT_DIR.is_dir():
@@ -1658,11 +1689,11 @@ async def process_request(connection: ServerConnection, request: Request) -> Res
         if stream_root not in candidate.parents and candidate != stream_root:
             return build_http_response(403, "Forbidden", b"Forbidden", "text/plain; charset=utf-8")
         cache = "no-store" if candidate.suffix == ".m3u8" else "public, max-age=3600"
-        return serve_static_file(candidate, cache_control=cache)
+        return await serve_static_file_async(candidate, cache_control=cache)
 
     query = parse_qs(parsed.query)
     if "room" in query:
-        return serve_static_file(STATIC_DIR / "index.html")
+        return await serve_static_file_async(STATIC_DIR / "index.html")
 
     return build_http_response(404, "Not Found", b"Not Found", "text/plain; charset=utf-8")
 

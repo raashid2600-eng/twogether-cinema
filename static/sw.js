@@ -1,8 +1,8 @@
-const CACHE_NAME = 'twogether-app-v9';
+const CACHE_NAME = 'twogether-app-v10';
 const SHELL_ASSETS = [
   '/',
-  '/static/styles.css?v=16',
-  '/static/app.js?v=16',
+  '/static/styles.css?v=17',
+  '/static/app.js?v=17',
   '/static/icon-192.png',
   '/static/icon-512.png',
   '/manifest.webmanifest',

@@ -983,7 +983,18 @@
     }
   }
 
-  // Gentle continuous drift correction
+  // Gentle continuous drift correction (avoids seeking into unbuffered timestamps and causing buffering loops)
+  let lastDriftSeekAt = 0;
+  function isTimeBuffered(t) {
+    if (state.playerMode !== 'video' || !movieVideo.buffered) return false;
+    for (let i = 0; i < movieVideo.buffered.length; i++) {
+      if (t >= movieVideo.buffered.start(i) && t <= movieVideo.buffered.end(i)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   state.driftTimer = setInterval(() => {
     if (!state.mediaLoaded || !state.playback.isPlaying) return;
     if (isPlayerPaused()) return;
@@ -994,26 +1005,29 @@
     const absDiff = Math.abs(diff);
     const dur = getPlayerDuration();
 
-    if (absDiff > 2.5) {
-      if (state.playerMode === 'ott') {
-      if (pb.isPlaying) {
-        setSyncBadge('synced', actorName ? `OTT Playing (${actorName})` : 'OTT Synced');
+    if (state.playerMode === 'ott') {
+      if (absDiff > 3.0) {
+        window.pywebview?.api?.ott_sync_remote?.('sync', target, !!state.playback.isPlaying, state.ottUrl || '');
+        setSyncBadge('adjusting', `OTT Resynced (${diff > 0 ? '+' : ''}${diff.toFixed(1)}s)`);
       } else {
-        setSyncBadge('synced', actorName ? `OTT Paused by ${actorName}` : 'OTT Paused');
+        setSyncBadge('synced', 'OTT Synced');
       }
-      window.pywebview?.api?.ott_sync_remote?.(action || 'sync', target, !!pb.isPlaying, state.ottUrl || '');
       return;
     }
 
-    suppressLocal(650);
+    const canHardSeek = absDiff > 8.0 || (absDiff > 3.5 && isTimeBuffered(target));
+    if (canHardSeek && (Date.now() - lastDriftSeekAt) > 10000) {
+      lastDriftSeekAt = Date.now();
+      suppressLocal(650);
       if (!dur || target <= dur) {
         setPlayerTime(target);
       }
       setPlayerRate(state.playback.playbackRate || 1);
       setSyncBadge('adjusting', `Resynced (${diff > 0 ? '+' : ''}${diff.toFixed(1)}s)`);
-    } else if (absDiff > 0.3 && state.playerMode === 'video') {
+    } else if (absDiff > 0.35 && state.playerMode === 'video') {
       const baseRate = state.playback.playbackRate || 1;
-      movieVideo.playbackRate = diff > 0 ? Math.min(baseRate * 1.05, 1.15) : Math.max(baseRate * 0.95, 0.85);
+      const delta = absDiff > 2.0 ? 0.10 : 0.05;
+      movieVideo.playbackRate = diff > 0 ? Math.min(baseRate + delta, 1.15) : Math.max(baseRate - delta, 0.88);
       setSyncBadge('adjusting', 'Catching up…');
     } else {
       const baseRate = state.playback.playbackRate || 1;
@@ -1518,8 +1532,13 @@
         enableWorker: true,
         lowLatencyMode: false,
         startPosition: Number.isFinite(initPos) && initPos > 0.5 ? initPos : 0,
-        maxBufferLength: 60,
-        maxMaxBufferLength: 120,
+        maxBufferLength: 90,
+        maxMaxBufferLength: 180,
+        maxBufferHole: 0.6,
+        fragLoadingMaxRetry: 8,
+        manifestLoadingMaxRetry: 8,
+        fragLoadingRetryDelay: 350,
+        manifestLoadingRetryDelay: 350,
         startFragPrefetch: true,
       });
       state.hls = hls;
