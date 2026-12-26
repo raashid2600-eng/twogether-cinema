@@ -310,13 +310,13 @@ def ensure_local_server() -> tuple[str, bool]:
 
 def pick_initial_url(mode: str, local_base: str) -> str:
     if mode == "cloud":
-        return f"{CLOUD_BASE_URL}/?room={DEFAULT_ROOM}"
+        return f"{CLOUD_BASE_URL}/?room={DEFAULT_ROOM}&desktop=1"
     if mode == "local":
-        return f"{local_base}/?room={DEFAULT_ROOM}"
+        return f"{local_base}/?room={DEFAULT_ROOM}&desktop=1"
     if check_health(FUNNEL_BASE_URL, timeout=1.8):
         pub = urllib.parse.quote(FUNNEL_BASE_URL, safe="")
-        return f"{local_base}/?room={DEFAULT_ROOM}&publicBase={pub}"
-    return f"{local_base}/?room={DEFAULT_ROOM}"
+        return f"{local_base}/?room={DEFAULT_ROOM}&publicBase={pub}&desktop=1"
+    return f"{local_base}/?room={DEFAULT_ROOM}&desktop=1"
 
 
 _PERM_REFS: list = []
@@ -695,7 +695,6 @@ def main() -> None:
         gui="edgechromium",
         private_mode=False,
         storage_path=str(STORAGE_DIR),
-        user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edge/131.0 TwoGetherDesktop/1.0",
         icon=str(ICON_PATH) if ICON_PATH.is_file() else None,
     )
 

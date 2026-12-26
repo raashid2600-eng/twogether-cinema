@@ -182,7 +182,11 @@
   const isStandaloneApp =
     window.matchMedia?.('(display-mode: standalone)')?.matches ||
     window.navigator.standalone === true ||
-    navigator.userAgent.includes('TwoGetherDesktop');
+    new URLSearchParams(location.search).get('desktop') === '1' ||
+    Boolean(window.pywebview);
+  window.addEventListener('pywebviewready', () => {
+    installAppBtn?.classList.add('hidden');
+  });
   const isIosDevice = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
 
   if (!isStandaloneApp && isIosDevice) {
