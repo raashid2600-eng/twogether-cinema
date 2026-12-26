@@ -1016,6 +1016,16 @@
     }
 
     const canHardSeek = absDiff > 8.0 || (absDiff > 3.5 && isTimeBuffered(target));
+    let bufferedAhead = 0;
+    if (state.playerMode === 'video' && movieVideo.buffered) {
+      const nowT = movieVideo.currentTime || 0;
+      for (let i = 0; i < movieVideo.buffered.length; i++) {
+        if (movieVideo.buffered.start(i) <= nowT + 0.25 && movieVideo.buffered.end(i) >= nowT) {
+          bufferedAhead = Math.max(bufferedAhead, movieVideo.buffered.end(i) - nowT);
+        }
+      }
+    }
+
     if (canHardSeek && (Date.now() - lastDriftSeekAt) > 10000) {
       lastDriftSeekAt = Date.now();
       suppressLocal(650);
@@ -1024,7 +1034,7 @@
       }
       setPlayerRate(state.playback.playbackRate || 1);
       setSyncBadge('adjusting', `Resynced (${diff > 0 ? '+' : ''}${diff.toFixed(1)}s)`);
-    } else if (absDiff > 0.35 && state.playerMode === 'video') {
+    } else if (absDiff > 0.35 && state.playerMode === 'video' && (diff < 0 || bufferedAhead >= 8.0)) {
       const baseRate = state.playback.playbackRate || 1;
       const delta = absDiff > 2.0 ? 0.10 : 0.05;
       movieVideo.playbackRate = diff > 0 ? Math.min(baseRate + delta, 1.15) : Math.max(baseRate - delta, 0.88);
@@ -1997,13 +2007,31 @@
     theaterBtn.classList.toggle('active');
   });
 
-  stageFullscreenBtn.addEventListener('click', async () => {
+  async function toggleAppFullscreen() {
     if (!document.fullscreenElement) {
-      await stageContainer.requestFullscreen?.();
+      await stageContainer.requestFullscreen?.().catch(() => {});
+      if (!document.fullscreenElement) {
+        await window.pywebview?.api?.toggle_fullscreen?.();
+      }
     } else {
-      await document.exitFullscreen?.();
+      await document.exitFullscreen?.().catch(() => {});
     }
-  });
+  }
+
+  stageFullscreenBtn.addEventListener('click', toggleAppFullscreen);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'F11') {
+      e.preventDefault();
+      if (window.pywebview?.api?.toggle_fullscreen) {
+        window.pywebview.api.toggle_fullscreen();
+      } else {
+        toggleAppFullscreen();
+      }
+    } else if (e.key === 'Escape' && !document.fullscreenElement) {
+      window.pywebview?.api?.exit_fullscreen?.();
+    }
+  }, true);
 
   // WebRTC Voice & Video Call (Polite Peer Pattern)
   function otherPeer() {

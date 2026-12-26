@@ -80,9 +80,9 @@ def detect_h264_encoder() -> list[str]:
         )
         # Test hardware encoders quickly before picking libx264
         for enc, extra in (
-            ("h264_nvenc", ["-preset", "p4", "-rc", "vbr", "-cq", "26", "-b:v", "1250k"]),
-            ("h264_qsv", ["-preset", "veryfast", "-b:v", "1250k"]),
-            ("h264_amf", ["-quality", "speed", "-rc", "vbr_peak", "-b:v", "1250k"]),
+            ("h264_nvenc", ["-preset", "p4", "-rc", "vbr", "-cq", "26", "-b:v", "1050k"]),
+            ("h264_qsv", ["-preset", "veryfast", "-b:v", "1050k"]),
+            ("h264_amf", ["-quality", "speed", "-rc", "vbr_peak", "-b:v", "1050k"]),
         ):
             if enc in out:
                 probe = subprocess.run(
@@ -503,15 +503,15 @@ async def start_host_stream(
         else [
             "-vf", "scale='min(1280,iw)':-2,format=yuv420p",
             *H264_ENCODER_ARGS,
-            "-maxrate", "1550k",
-            "-bufsize", "3100k",
+            "-maxrate", "1300k",
+            "-bufsize", "2600k",
             "-g", "96",
             "-keyint_min", "96",
         ]
     )
 
     audio_args = (
-        ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "112k", "-ar", "48000", "-ac", "2"]
+        ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "96k", "-ar", "48000", "-ac", "2"]
         if a_stream is not None
         else ["-an"]
     )

@@ -347,10 +347,11 @@ def resolve_launch_target(mode: str) -> tuple[str, str, bool, dict | None]:
 
 
 _PERM_REFS: list = []
+_ATTACHED_CORES: set[int] = set()
 
 
 def attach_native_permissions(win: webview.Window) -> bool:
-    """Grant camera, mic, and clipboard permissions natively via WebView2 without browser popups."""
+    """Grant camera/mic natively and sync HTML5 video fullscreen with the desktop window."""
     try:
         from Microsoft.Web.WebView2.Core import CoreWebView2PermissionState  # type: ignore
         from System import Action  # type: ignore
@@ -364,8 +365,25 @@ def attach_native_permissions(win: webview.Window) -> bool:
             wv = getattr(getattr(win, "native", None), "webview", None)
             core = getattr(wv, "CoreWebView2", None)
             if core is not None:
+                cid = int(core.GetHashCode())
+                if cid in _ATTACHED_CORES:
+                    attached["ok"] = True
+                    return
+                _ATTACHED_CORES.add(cid)
+
+                def _on_fs(_sender, _args) -> None:
+                    try:
+                        want = bool(core.ContainsFullScreenElement)
+                        cur = bool(getattr(win.native, "is_fullscreen", False))
+                        if want != cur:
+                            win.toggle_fullscreen()
+                    except Exception:
+                        pass
+
                 _PERM_REFS.append(_on_perm)
+                _PERM_REFS.append(_on_fs)
                 core.PermissionRequested += _on_perm
+                core.ContainsFullScreenElementChanged += _on_fs
                 attached["ok"] = True
 
         native = getattr(win, "native", None)
@@ -455,6 +473,15 @@ OTT_SYNC_JS = r"""
     });
   }
 
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'F11') {
+      e.preventDefault();
+      window.pywebview?.api?.toggle_fullscreen?.();
+    } else if (e.key === 'Escape' && !document.fullscreenElement) {
+      window.pywebview?.api?.exit_fullscreen?.();
+    }
+  }, true);
+
   setInterval(() => {
     if (location.href !== lastUrl) {
       lastUrl = location.href;
@@ -474,6 +501,7 @@ OTT_SYNC_JS = r"""
 class OttApi:
     def __init__(self, main_win: webview.Window) -> None:
         self._main_win = main_win
+        self._ott_win: webview.Window | None = None
 
     def ott_event(self, action: str, pos: float, is_playing: bool, url: str, title: str) -> None:
         payload = json.dumps({
@@ -490,6 +518,17 @@ class OttApi:
         except Exception:
             pass
 
+    def toggle_fullscreen(self) -> bool:
+        if not self._ott_win:
+            return False
+        self._ott_win.toggle_fullscreen()
+        return bool(getattr(self._ott_win.native, "is_fullscreen", False))
+
+    def exit_fullscreen(self) -> bool:
+        if self._ott_win and getattr(self._ott_win.native, "is_fullscreen", False):
+            self._ott_win.toggle_fullscreen()
+        return False
+
 
 class MainApi:
     def __init__(self) -> None:
@@ -498,6 +537,17 @@ class MainApi:
 
     def is_desktop(self) -> bool:
         return True
+
+    def toggle_fullscreen(self) -> bool:
+        if not self._main_win:
+            return False
+        self._main_win.toggle_fullscreen()
+        return bool(getattr(self._main_win.native, "is_fullscreen", False))
+
+    def exit_fullscreen(self) -> bool:
+        if self._main_win and getattr(self._main_win.native, "is_fullscreen", False):
+            self._main_win.toggle_fullscreen()
+        return False
 
     def open_ott(self, platform: str, url: str) -> bool:
         if not self._main_win:
@@ -541,6 +591,7 @@ class MainApi:
             background_color="#07060b",
             text_select=True,
         )
+        ott_api._ott_win = ott_win
         self._ott_win = ott_win
 
         def _on_ott_loaded() -> None:
