@@ -34,7 +34,14 @@ from websockets.asyncio.server import Request, Response, ServerConnection, serve
 from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 
+import social_store
+
 SERVER_INSTANCE_ID = secrets.token_hex(8)
+store = social_store.SocialStore()
+online_users: dict[str, set[ServerConnection]] = {}
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+pending_google_tickets: dict[str, dict[str, str]] = {}
 
 BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 STATIC_DIR = BASE_DIR / "static"
@@ -123,6 +130,8 @@ class Client:
     client_id: str
     name: str
     ws: ServerConnection
+    user_id: str | None = None
+    username: str | None = None
     joined_at: int = field(default_factory=now_ms)
     media_name: str | None = None
     media_duration: float | None = None
@@ -133,6 +142,8 @@ class Client:
     def to_public(self) -> dict[str, Any]:
         return {
             "id": self.client_id,
+            "userId": self.user_id,
+            "username": self.username,
             "name": self.name,
             "joinedAt": self.joined_at,
             "mediaName": self.media_name,
@@ -820,12 +831,98 @@ def is_cloud_hosted() -> bool:
     return os.name != "nt" and not os.environ.get("DISPLAY")
 
 
+def _active_room_for_user(user_id: str) -> tuple[Room, Client] | tuple[None, None]:
+    for rm in rooms.values():
+        for cl in rm.clients.values():
+            if cl.user_id == user_id:
+                return rm, cl
+    return None, None
+
+
+def _room_media_label(room: Room) -> str | None:
+    if room.host_stream:
+        return room.host_stream.name
+    if room.shared_url:
+        return str(room.shared_url.get("title") or room.shared_url.get("platform") or "Streaming")
+    for cl in room.clients.values():
+        if cl.media_name:
+            return cl.media_name
+    return None
+
+
+def build_social_snapshot(user_id: str) -> dict[str, Any]:
+    friends, incoming, outgoing = store.get_friends_and_requests(user_id)
+    enriched_friends = []
+    for f in friends:
+        fid = f["id"]
+        rm, _ = _active_room_for_user(fid)
+        is_online = bool(online_users.get(fid))
+        active_code = rm.code if rm else None
+        active_media = _room_media_label(rm) if rm else None
+        can_join = False
+        access_mode = None
+        if active_code:
+            allowed, _, rmeta = store.can_user_join_room(active_code, user_id)
+            can_join = allowed
+            access_mode = rmeta["accessMode"] if rmeta else "friends"
+        enriched_friends.append({
+            **f,
+            "online": is_online,
+            "activeRoomCode": active_code,
+            "activeRoomMedia": active_media,
+            "roomAccessMode": access_mode,
+            "canJoin": can_join,
+        })
+
+    saved_rooms = store.list_user_rooms(user_id)
+    for rmeta in saved_rooms:
+        live = rooms.get(rmeta["roomCode"])
+        rmeta["liveCount"] = len(live.clients) if live else 0
+        rmeta["activeMedia"] = _room_media_label(live) if live else None
+        rmeta["isOwner"] = rmeta["ownerId"] == user_id
+
+    return {
+        "friends": enriched_friends,
+        "incomingRequests": incoming,
+        "outgoingRequests": outgoing,
+        "rooms": saved_rooms,
+        "googleEnabled": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
+    }
+
+
+async def push_social_to_users(user_ids: list[str] | set[str]) -> None:
+    for uid in set(user_ids):
+        conns = list(online_users.get(uid, ()))
+        if not conns:
+            continue
+        user = store.get_user_by_id(uid)
+        if not user:
+            continue
+        payload = json.dumps({"type": "social_state", "user": user, **build_social_snapshot(uid)})
+        await asyncio.gather(*(safe_send_raw(c, payload) for c in conns), return_exceptions=True)
+
+
+async def safe_send_raw(ws: ServerConnection, text: str) -> None:
+    try:
+        await ws.send(text)
+    except Exception:
+        pass
+
+
+async def notify_friends_of(user_id: str) -> None:
+    friends, _, _ = store.get_friends_and_requests(user_id)
+    targets = [f["id"] for f in friends] + [user_id]
+    await push_social_to_users(targets)
+
+
 def room_snapshot(room: Room, you: Client) -> dict[str, Any]:
+    settings = store.get_room_settings(room.code)
     return {
         "type": "room_state",
         "roomCode": room.code,
         "youId": you.client_id,
         "hostId": room.host_id,
+        "roomSettings": settings,
         "ffmpegAvailable": bool(FFMPEG_BIN),
         "cloudHosted": is_cloud_hosted(),
         "serverTime": now_ms(),
@@ -840,9 +937,20 @@ def room_snapshot(room: Room, you: Client) -> dict[str, Any]:
 async def handle_ws(ws: ServerConnection) -> None:
     current_room: Room | None = None
     current_client: Client | None = None
+    ws_user: dict[str, Any] | None = None
     upload_fh = None
     upload_path: Path | None = None
     upload_written = 0
+
+    def bind_ws_user(u: dict[str, Any] | None) -> None:
+        nonlocal ws_user
+        if ws_user and ws_user["id"] in online_users:
+            online_users[ws_user["id"]].discard(ws)
+            if not online_users[ws_user["id"]]:
+                online_users.pop(ws_user["id"], None)
+        ws_user = u
+        if u:
+            online_users.setdefault(u["id"], set()).add(ws)
 
     def close_upload(delete_file: bool = False) -> None:
         nonlocal upload_fh, upload_path, upload_written
@@ -899,13 +1007,249 @@ async def handle_ws(ws: ServerConnection) -> None:
                 )
                 continue
 
-            if msg_type == "join":
+            if msg_type == "auth_resume":
+                token = str(data.get("token") or "").strip()
+                user = store.verify_session(token)
+                if not user:
+                    await safe_send(ws, {
+                        "type": "auth_required",
+                        "googleEnabled": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
+                    })
+                    continue
+                bind_ws_user(user)
+                await safe_send(ws, {"type": "auth_ok", "token": token, "user": user, **build_social_snapshot(user["id"])})
+                await notify_friends_of(user["id"])
+                continue
+
+            if msg_type == "auth_register":
+                user, token, err = store.register_user(
+                    str(data.get("username") or ""),
+                    str(data.get("password") or ""),
+                    str(data.get("displayName") or ""),
+                )
+                if err or not user or not token:
+                    await safe_send(ws, {"type": "auth_error", "message": err or "Could not register."})
+                    continue
+                bind_ws_user(user)
+                await safe_send(ws, {"type": "auth_ok", "token": token, "user": user, **build_social_snapshot(user["id"])})
+                continue
+
+            if msg_type == "auth_login":
+                user, token, err = store.login_user(
+                    str(data.get("username") or ""),
+                    str(data.get("password") or ""),
+                )
+                if err or not user or not token:
+                    await safe_send(ws, {"type": "auth_error", "message": err or "Invalid credentials."})
+                    continue
+                bind_ws_user(user)
+                await safe_send(ws, {"type": "auth_ok", "token": token, "user": user, **build_social_snapshot(user["id"])})
+                await notify_friends_of(user["id"])
+                continue
+
+            if msg_type == "auth_google_complete":
+                ticket = str(data.get("ticket") or "").strip()
+                info = pending_google_tickets.get(ticket)
+                if not info:
+                    await safe_send(ws, {"type": "auth_error", "message": "Google login expired. Please try again."})
+                    continue
+                user, token, err = store.upsert_google_user(
+                    info["sub"],
+                    str(data.get("username") or ""),
+                    str(data.get("displayName") or info.get("name") or ""),
+                )
+                if err or not user or not token:
+                    await safe_send(ws, {"type": "auth_error", "message": err or "Could not save username."})
+                    continue
+                pending_google_tickets.pop(ticket, None)
+                bind_ws_user(user)
+                await safe_send(ws, {"type": "auth_ok", "token": token, "user": user, **build_social_snapshot(user["id"])})
+                await notify_friends_of(user["id"])
+                continue
+
+            if msg_type == "auth_logout":
+                token = str(data.get("token") or "").strip()
+                if token:
+                    store.revoke_session(token)
+                old_uid = ws_user["id"] if ws_user else None
                 if current_room and current_client:
                     await remove_client(current_room, current_client)
+                    current_room = None
+                    current_client = None
+                bind_ws_user(None)
+                if old_uid:
+                    await notify_friends_of(old_uid)
+                await safe_send(ws, {"type": "auth_required", "googleEnabled": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)})
+                continue
+
+            if msg_type == "profile_update":
+                if not ws_user:
+                    await safe_send(ws, {"type": "auth_required"})
+                    continue
+                updated, err = store.update_profile(
+                    ws_user["id"],
+                    display_name=data.get("displayName"),
+                    new_password=data.get("newPassword"),
+                )
+                if err or not updated:
+                    await safe_send(ws, {"type": "social_error", "message": err or "Update failed."})
+                    continue
+                ws_user = updated
+                if current_client and current_room:
+                    current_client.name = updated["displayName"]
+                    await broadcast_room(current_room, {"type": "peers_updated", "peers": [c.to_public() for c in current_room.clients.values()]})
+                await push_social_to_users([updated["id"]])
+                await notify_friends_of(updated["id"])
+                await safe_send(ws, {"type": "social_toast", "message": "Profile updated"})
+                continue
+
+            if msg_type == "friend_add":
+                if not ws_user:
+                    await safe_send(ws, {"type": "auth_required"})
+                    continue
+                status_kind, target, err = store.add_friend(ws_user["id"], str(data.get("username") or ""))
+                if err or not target:
+                    await safe_send(ws, {"type": "social_error", "message": err or "Could not add friend."})
+                    continue
+                await push_social_to_users([ws_user["id"], target["id"]])
+                msg_txt = (
+                    f"You and @{target['username']} are now friends!"
+                    if status_kind == "accepted"
+                    else f"Friend request sent to @{target['username']}"
+                )
+                await safe_send(ws, {"type": "social_toast", "message": msg_txt})
+                continue
+
+            if msg_type == "friend_respond":
+                if not ws_user:
+                    await safe_send(ws, {"type": "auth_required"})
+                    continue
+                req_id = str(data.get("userId") or "")
+                ok, err = store.respond_friend(ws_user["id"], req_id, bool(data.get("accept")))
+                if not ok:
+                    await safe_send(ws, {"type": "social_error", "message": err or "Failed."})
+                    continue
+                await push_social_to_users([ws_user["id"], req_id])
+                await safe_send(ws, {"type": "social_toast", "message": "Friend added ♥" if data.get("accept") else "Request declined"})
+                continue
+
+            if msg_type == "friend_remove":
+                if not ws_user:
+                    continue
+                other_id = str(data.get("userId") or "")
+                store.remove_friend(ws_user["id"], other_id)
+                await push_social_to_users([ws_user["id"], other_id])
+                continue
+
+            if msg_type == "room_create":
+                if not ws_user:
+                    await safe_send(ws, {"type": "auth_required"})
+                    continue
+                raw_code = str(data.get("roomCode") or "").strip()
+                code = normalize_room_code(raw_code) or generate_room_code()
+                existing = store.get_room_settings(code)
+                if existing and existing["ownerId"] != ws_user["id"]:
+                    await safe_send(ws, {"type": "social_error", "message": f"Room {code} belongs to @{existing['ownerUsername']}. Pick another code."})
+                    continue
+                settings = store.ensure_or_claim_room(
+                    code,
+                    ws_user["id"],
+                    access_mode=str(data.get("accessMode") or "friends"),
+                    title=str(data.get("title") or ""),
+                )
+                await push_social_to_users([ws_user["id"]])
+                await safe_send(ws, {"type": "room_created", "roomCode": code, "settings": settings})
+                continue
+
+            if msg_type == "room_set_access":
+                if not ws_user:
+                    continue
+                code = normalize_room_code(str(data.get("roomCode") or (current_room.code if current_room else "")))
+                if not code:
+                    continue
+                settings, err = store.set_room_access(
+                    code, ws_user["id"], str(data.get("accessMode") or ""), title=data.get("title")
+                )
+                if err or not settings:
+                    await safe_send(ws, {"type": "social_error", "message": err or "Permission denied."})
+                    continue
+                if code in rooms:
+                    await broadcast_room(rooms[code], {"type": "room_permissions", "roomSettings": settings})
+                await notify_friends_of(ws_user["id"])
+                member_ids = [m["id"] for m in settings.get("members", [])]
+                if member_ids:
+                    await push_social_to_users(member_ids)
+                await safe_send(ws, {"type": "social_toast", "message": f"Room {code} access: {settings['accessMode']}"})
+                continue
+
+            if msg_type == "room_member_set":
+                if not ws_user:
+                    continue
+                code = normalize_room_code(str(data.get("roomCode") or (current_room.code if current_room else "")))
+                if not code:
+                    continue
+                settings, err = store.set_room_member(
+                    code, ws_user["id"], str(data.get("username") or ""), bool(data.get("add"))
+                )
+                if err or not settings:
+                    await safe_send(ws, {"type": "social_error", "message": err or "Could not update member."})
+                    continue
+                if code in rooms:
+                    await broadcast_room(rooms[code], {"type": "room_permissions", "roomSettings": settings})
+                target_u = store.get_user_by_username(str(data.get("username") or ""))
+                await push_social_to_users([ws_user["id"]] + ([target_u["id"]] if target_u else []))
+                await safe_send(ws, {"type": "social_toast", "message": "Room members updated"})
+                continue
+
+            if msg_type == "social_refresh":
+                if ws_user:
+                    await safe_send(ws, {"type": "social_state", "user": ws_user, **build_social_snapshot(ws_user["id"])})
+                continue
+
+            if msg_type == "leave_room":
+                if current_room and current_client:
+                    await remove_client(current_room, current_client)
+                    current_room = None
+                    current_client = None
+                    if ws_user:
+                        await notify_friends_of(ws_user["id"])
+                continue
+
+            if msg_type == "join":
+                if not ws_user and data.get("token"):
+                    maybe_u = store.verify_session(str(data.get("token") or ""))
+                    if maybe_u:
+                        bind_ws_user(maybe_u)
+                if not ws_user:
+                    await safe_send(ws, {
+                        "type": "join_error",
+                        "code": "auth_required",
+                        "message": "Please sign in with your username and password first.",
+                    })
+                    continue
+
+                if current_room and current_client:
+                    await remove_client(current_room, current_client)
+                    current_room = None
+                    current_client = None
 
                 raw_code = str(data.get("roomCode") or "").strip()
                 code = normalize_room_code(raw_code) or generate_room_code()
-                name = str(data.get("name") or "Guest").strip()[:24] or "Guest"
+
+                allowed, reason, rmeta = store.can_user_join_room(code, ws_user["id"])
+                if not allowed:
+                    await safe_send(ws, {
+                        "type": "join_error",
+                        "code": "room_locked",
+                        "roomCode": code,
+                        "message": reason or "Room access denied.",
+                    })
+                    continue
+
+                if rmeta is None:
+                    rmeta = store.ensure_or_claim_room(code, ws_user["id"], access_mode="friends")
+
+                name = ws_user["displayName"] or ws_user["username"]
 
                 room = rooms.get(code)
                 if room is None:
@@ -913,9 +1257,15 @@ async def handle_ws(ws: ServerConnection) -> None:
                     rooms[code] = room
 
                 client_id = secrets.token_hex(6)
-                client = Client(client_id=client_id, name=name, ws=ws)
+                client = Client(
+                    client_id=client_id,
+                    name=name,
+                    ws=ws,
+                    user_id=ws_user["id"],
+                    username=ws_user["username"],
+                )
                 room.clients[client_id] = client
-                if room.host_id is None:
+                if room.host_id is None or rmeta["ownerId"] == ws_user["id"]:
                     room.host_id = client_id
 
                 current_room = room
@@ -933,6 +1283,7 @@ async def handle_ws(ws: ServerConnection) -> None:
                     },
                     exclude_id=client_id,
                 )
+                await notify_friends_of(ws_user["id"])
                 continue
 
             if current_room is None or current_client is None:
@@ -1315,8 +1666,15 @@ async def handle_ws(ws: ServerConnection) -> None:
         pass
     finally:
         close_upload(delete_file=True)
+        old_uid = ws_user["id"] if ws_user else None
+        if old_uid and old_uid in online_users:
+            online_users[old_uid].discard(ws)
+            if not online_users[old_uid]:
+                online_users.pop(old_uid, None)
         if current_room and current_client:
             await remove_client(current_room, current_client)
+        if old_uid:
+            await notify_friends_of(old_uid)
 
 
 async def remove_client(room: Room, client: Client) -> None:
@@ -1571,6 +1929,64 @@ async def process_request(connection: ServerConnection, request: Request) -> Res
             '</urlset>\n'
         ).encode("utf-8")
         return build_http_response(200, "OK", xml, "application/xml; charset=utf-8")
+
+    if path == "/api/auth/google/start":
+        if not (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET):
+            return build_http_response(503, "Service Unavailable", b"Google OAuth not configured", "text/plain; charset=utf-8")
+        host_hdr = request.headers.get("Host", "localhost:8000")
+        proto = request.headers.get("X-Forwarded-Proto", "https" if "." in host_hdr else "http")
+        redirect_uri = f"{proto}://{host_hdr}/api/auth/google/callback"
+        state_tok = secrets.token_urlsafe(16)
+        pending_google_tickets[f"state:{state_tok}"] = {"redirect_uri": redirect_uri}
+        params = urlencode({
+            "client_id": GOOGLE_CLIENT_ID,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state_tok,
+            "prompt": "select_account",
+        })
+        return Response(302, "Found", Headers([("Location", f"https://accounts.google.com/o/oauth2/v2/auth?{params}")]), b"")
+
+    if path == "/api/auth/google/callback":
+        qs = parse_qs(parsed.query)
+        code = (qs.get("code") or [""])[0]
+        state_tok = (qs.get("state") or [""])[0]
+        st_info = pending_google_tickets.pop(f"state:{state_tok}", None)
+        if not code or not st_info:
+            return Response(302, "Found", Headers([("Location", "/?authError=Google+login+cancelled")]), b"")
+        try:
+            tok_req = urllib.request.Request(
+                "https://oauth2.googleapis.com/token",
+                data=urlencode({
+                    "code": code,
+                    "client_id": GOOGLE_CLIENT_ID,
+                    "client_secret": GOOGLE_CLIENT_SECRET,
+                    "redirect_uri": st_info["redirect_uri"],
+                    "grant_type": "authorization_code",
+                }).encode("utf-8"),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            tok_data = json.loads(urllib.request.urlopen(tok_req, timeout=15).read().decode("utf-8"))
+            u_req = urllib.request.Request(
+                "https://www.googleapis.com/oauth2/v3/userinfo",
+                headers={"Authorization": f"Bearer {tok_data['access_token']}"},
+            )
+            profile = json.loads(urllib.request.urlopen(u_req, timeout=15).read().decode("utf-8"))
+            sub = str(profile["sub"])
+            existing = store.find_google_user_by_sub(sub)
+            if existing:
+                sess = store.create_session(existing["id"])
+                return Response(302, "Found", Headers([("Location", f"/?authToken={sess}")]), b"")
+            ticket = secrets.token_urlsafe(20)
+            pending_google_tickets[ticket] = {
+                "sub": sub,
+                "name": str(profile.get("name") or ""),
+                "email": str(profile.get("email") or ""),
+            }
+            return Response(302, "Found", Headers([("Location", f"/?googleTicket={ticket}")]), b"")
+        except Exception:
+            return Response(302, "Found", Headers([("Location", "/?authError=Google+sign-in+failed")]), b"")
 
     if path.startswith("/static/"):
         rel = path[len("/static/"):]

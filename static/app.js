@@ -9,11 +9,73 @@
 
   // DOM Elements
   const lobbyOverlay = document.getElementById('lobbyOverlay');
+  const authTabLoginBtn = document.getElementById('authTabLoginBtn');
+  const authTabRegisterBtn = document.getElementById('authTabRegisterBtn');
+  const authForm = document.getElementById('authForm');
+  const authUsernameInput = document.getElementById('authUsernameInput');
+  const authDisplayField = document.getElementById('authDisplayField');
+  const authDisplayInput = document.getElementById('authDisplayInput');
+  const authPasswordInput = document.getElementById('authPasswordInput');
+  const authErrorBox = document.getElementById('authErrorBox');
+  const authSubmitLabel = document.getElementById('authSubmitLabel');
+  const googleAuthBtn = document.getElementById('googleAuthBtn');
+  const googleUsernameBox = document.getElementById('googleUsernameBox');
+  const googleUsernameInput = document.getElementById('googleUsernameInput');
+  const googleCompleteBtn = document.getElementById('googleCompleteBtn');
+
+  const homeHub = document.getElementById('homeHub');
+  const homeConnPill = document.getElementById('homeConnPill');
+  const homeConnText = document.getElementById('homeConnText');
+  const homeUserChip = document.getElementById('homeUserChip');
+  const homeSignOutBtn = document.getElementById('homeSignOutBtn');
+  const hubTabRoomsBtn = document.getElementById('hubTabRoomsBtn');
+  const hubTabFriendsBtn = document.getElementById('hubTabFriendsBtn');
+  const hubTabProfileBtn = document.getElementById('hubTabProfileBtn');
+  const friendsReqBadge = document.getElementById('friendsReqBadge');
+  const hubPaneRooms = document.getElementById('hubPaneRooms');
+  const hubPaneFriends = document.getElementById('hubPaneFriends');
+  const hubPaneProfile = document.getElementById('hubPaneProfile');
+
+  const createRoomForm = document.getElementById('createRoomForm');
+  const createRoomCodeInput = document.getElementById('createRoomCodeInput');
+  const homeRandomCodeBtn = document.getElementById('homeRandomCodeBtn');
+  const createRoomTitleInput = document.getElementById('createRoomTitleInput');
+  const createRoomAccessSelect = document.getElementById('createRoomAccessSelect');
+  const joinByCodeForm = document.getElementById('joinByCodeForm');
+  const joinRoomCodeInput = document.getElementById('joinRoomCodeInput');
+  const homeJoinError = document.getElementById('homeJoinError');
+  const myRoomsList = document.getElementById('myRoomsList');
+
+  const addFriendForm = document.getElementById('addFriendForm');
+  const addFriendInput = document.getElementById('addFriendInput');
+  const friendActionMsg = document.getElementById('friendActionMsg');
+  const friendRequestsSection = document.getElementById('friendRequestsSection');
+  const friendRequestsList = document.getElementById('friendRequestsList');
+  const friendsList = document.getElementById('friendsList');
+
+  const profileAvatarBadge = document.getElementById('profileAvatarBadge');
+  const profileDisplayHeading = document.getElementById('profileDisplayHeading');
+  const profileUsernameLabel = document.getElementById('profileUsernameLabel');
+  const profileForm = document.getElementById('profileForm');
+  const profileDisplayInput = document.getElementById('profileDisplayInput');
+  const profilePasswordInput = document.getElementById('profilePasswordInput');
+  const memberRoomSelect = document.getElementById('memberRoomSelect');
+  const addMemberInput = document.getElementById('addMemberInput');
+  const addMemberBtn = document.getElementById('addMemberBtn');
+  const profileMembersList = document.getElementById('profileMembersList');
+
   const appShell = document.getElementById('appShell');
-  const joinForm = document.getElementById('joinForm');
-  const nameInput = document.getElementById('nameInput');
-  const roomCodeInput = document.getElementById('roomCodeInput');
-  const randomCodeBtn = document.getElementById('randomCodeBtn');
+  const backHomeBtn = document.getElementById('backHomeBtn');
+  const roomAccessBtn = document.getElementById('roomAccessBtn');
+  const roomAccessLabel = document.getElementById('roomAccessLabel');
+  const roomMembersModal = document.getElementById('roomMembersModal');
+  const closeRoomMembersBtn = document.getElementById('closeRoomMembersBtn');
+  const modalRoomCodeTitle = document.getElementById('modalRoomCodeTitle');
+  const modalAccessSelect = document.getElementById('modalAccessSelect');
+  const modalMemberControls = document.getElementById('modalMemberControls');
+  const modalAddMemberInput = document.getElementById('modalAddMemberInput');
+  const modalAddMemberBtn = document.getElementById('modalAddMemberBtn');
+  const modalMembersList = document.getElementById('modalMembersList');
 
   const roomCodeDisplay = document.getElementById('roomCodeDisplay');
   const copyInviteBtn = document.getElementById('copyInviteBtn');
@@ -184,6 +246,19 @@
     cloudHosted: false,
     deferredInstallPrompt: null,
     pendingUploadFile: null,
+    // Account, Friends, Home Hub & Room Permissions
+    authMode: 'login',
+    authToken: localStorage.getItem('twogether_token') || '',
+    user: null,
+    googleEnabled: false,
+    googleTicket: '',
+    friends: [],
+    incomingRequests: [],
+    outgoingRequests: [],
+    myRooms: [],
+    roomSettings: null,
+    inRoom: false,
+    pendingAction: null,
   };
 
   if ('serviceWorker' in navigator) {
@@ -372,15 +447,466 @@
     return `${word}${num}`;
   }
 
-  nameInput.value = state.name;
+  const initialParams = new URLSearchParams(window.location.search);
   const initialRoom = getRoomFromUrl();
-  if (initialRoom) {
-    roomCodeInput.value = initialRoom;
+  if (initialRoom && joinRoomCodeInput) {
+    joinRoomCodeInput.value = initialRoom;
+  }
+  if (initialParams.get('authToken')) {
+    state.authToken = initialParams.get('authToken');
+    localStorage.setItem('twogether_token', state.authToken);
+    initialParams.delete('authToken');
+    const qs = initialParams.toString();
+    window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
+  }
+  if (initialParams.get('googleTicket')) {
+    state.googleTicket = initialParams.get('googleTicket');
+    authForm?.classList.add('hidden');
+    googleUsernameBox?.classList.remove('hidden');
+    initialParams.delete('googleTicket');
+    const qs = initialParams.toString();
+    window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
+  }
+  if (initialParams.get('authError') && authErrorBox) {
+    authErrorBox.textContent = initialParams.get('authError');
+    authErrorBox.classList.remove('hidden');
   }
 
-  randomCodeBtn.addEventListener('click', () => {
-    roomCodeInput.value = randomRoomCode();
+  homeRandomCodeBtn?.addEventListener('click', () => {
+    if (createRoomCodeInput) createRoomCodeInput.value = randomRoomCode();
   });
+
+  function setAuthMode(mode) {
+    state.authMode = mode;
+    const isReg = mode === 'register';
+    authTabLoginBtn?.classList.toggle('active', !isReg);
+    authTabRegisterBtn?.classList.toggle('active', isReg);
+    authDisplayField?.classList.toggle('hidden', !isReg);
+    if (authPasswordInput) authPasswordInput.autocomplete = isReg ? 'new-password' : 'current-password';
+    if (authSubmitLabel) authSubmitLabel.textContent = isReg ? 'Create Account' : 'Sign In';
+    authErrorBox?.classList.add('hidden');
+  }
+
+  authTabLoginBtn?.addEventListener('click', () => setAuthMode('login'));
+  authTabRegisterBtn?.addEventListener('click', () => setAuthMode('register'));
+
+  function setHomeTab(tab) {
+    const map = {
+      rooms: [hubTabRoomsBtn, hubPaneRooms],
+      friends: [hubTabFriendsBtn, hubPaneFriends],
+      profile: [hubTabProfileBtn, hubPaneProfile],
+    };
+    Object.entries(map).forEach(([key, [btn, pane]]) => {
+      const active = key === tab;
+      btn?.classList.toggle('active', active);
+      pane?.classList.toggle('hidden', !active);
+    });
+  }
+
+  hubTabRoomsBtn?.addEventListener('click', () => setHomeTab('rooms'));
+  hubTabFriendsBtn?.addEventListener('click', () => setHomeTab('friends'));
+  hubTabProfileBtn?.addEventListener('click', () => setHomeTab('profile'));
+
+  function updateBrowserUrlWithRoom(code) {
+    const params = new URLSearchParams(window.location.search);
+    if (code) {
+      params.set('room', code);
+    } else {
+      params.delete('room');
+    }
+    const qs = params.toString();
+    window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
+  }
+
+  function enterRoom(code) {
+    const clean = (code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+    if (!clean) return;
+    homeJoinError?.classList.add('hidden');
+    state.roomCode = clean;
+    sendWs({ type: 'join', roomCode: clean, token: state.authToken });
+  }
+
+  function leaveCurrentRoomToHome() {
+    if (state.inCall) stopCall(true);
+    if (state.sharingScreen) stopScreenShare(true);
+    destroyHls();
+    destroyYouTube();
+    state.inRoom = false;
+    state.mediaLoaded = false;
+    state.roomSettings = null;
+    sendWs({ type: 'leave_room' });
+    appShell.classList.add('hidden');
+    homeHub?.classList.remove('hidden');
+    lobbyOverlay.classList.add('hidden');
+    sendWs({ type: 'social_refresh' });
+  }
+
+  backHomeBtn?.addEventListener('click', leaveCurrentRoomToHome);
+
+  function sendOrQueueAuth(payload) {
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      sendWs(payload);
+    } else {
+      state.pendingAction = payload;
+      connectWebSocket();
+    }
+  }
+
+  authForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    authErrorBox?.classList.add('hidden');
+    const username = authUsernameInput.value.trim();
+    const password = authPasswordInput.value;
+    const displayName = authDisplayInput?.value.trim() || '';
+    if (!username || !password) return;
+    sendOrQueueAuth({
+      type: state.authMode === 'register' ? 'auth_register' : 'auth_login',
+      username,
+      password,
+      displayName,
+    });
+  });
+
+  googleCompleteBtn?.addEventListener('click', () => {
+    authErrorBox?.classList.add('hidden');
+    const username = googleUsernameInput?.value.trim() || '';
+    if (!username || !state.googleTicket) return;
+    sendOrQueueAuth({
+      type: 'auth_google_complete',
+      ticket: state.googleTicket,
+      username,
+    });
+  });
+
+  googleAuthBtn?.addEventListener('click', () => {
+    if (state.googleEnabled) {
+      window.location.href = '/api/auth/google/start';
+      return;
+    }
+    if (authErrorBox) {
+      authErrorBox.textContent = 'Google Sign-In needs a Google Cloud OAuth Client ID on this server. Create a Username + Password above right now — your @username, friends & rooms save permanently!';
+      authErrorBox.classList.remove('hidden');
+    }
+  });
+
+  homeSignOutBtn?.addEventListener('click', () => {
+    sendWs({ type: 'auth_logout', token: state.authToken });
+    state.authToken = '';
+    state.user = null;
+    state.inRoom = false;
+    localStorage.removeItem('twogether_token');
+    homeHub?.classList.add('hidden');
+    appShell.classList.add('hidden');
+    lobbyOverlay.classList.remove('hidden');
+  });
+
+  createRoomForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    homeJoinError?.classList.add('hidden');
+    const rawCode = (createRoomCodeInput?.value.trim() || randomRoomCode())
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 16);
+    const title = createRoomTitleInput?.value.trim() || '';
+    const accessMode = createRoomAccessSelect?.value || 'friends';
+    sendWs({ type: 'room_create', roomCode: rawCode, title, accessMode });
+  });
+
+  joinByCodeForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    enterRoom(joinRoomCodeInput?.value || '');
+  });
+
+  addFriendForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const u = addFriendInput.value.trim();
+    if (!u) return;
+    if (friendActionMsg) friendActionMsg.textContent = '';
+    sendWs({ type: 'friend_add', username: u });
+    addFriendInput.value = '';
+  });
+
+  profileForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const displayName = profileDisplayInput?.value.trim() || '';
+    const newPassword = profilePasswordInput?.value || '';
+    if (!displayName) return;
+    sendWs({ type: 'profile_update', displayName, newPassword: newPassword || undefined });
+    if (profilePasswordInput) profilePasswordInput.value = '';
+  });
+
+  addMemberBtn?.addEventListener('click', () => {
+    const code = memberRoomSelect?.value;
+    const username = addMemberInput?.value.trim();
+    if (!code || !username) return;
+    sendWs({ type: 'room_member_set', roomCode: code, username, add: true });
+    addMemberInput.value = '';
+  });
+
+  memberRoomSelect?.addEventListener('change', () => renderProfileMembers());
+
+  roomAccessBtn?.addEventListener('click', () => {
+    renderRoomMembersModal();
+    roomMembersModal?.classList.remove('hidden');
+  });
+  closeRoomMembersBtn?.addEventListener('click', () => roomMembersModal?.classList.add('hidden'));
+  roomMembersModal?.addEventListener('click', (e) => {
+    if (e.target === roomMembersModal) roomMembersModal.classList.add('hidden');
+  });
+  modalAccessSelect?.addEventListener('change', () => {
+    if (!state.roomCode) return;
+    sendWs({ type: 'room_set_access', roomCode: state.roomCode, accessMode: modalAccessSelect.value });
+  });
+  modalAddMemberBtn?.addEventListener('click', () => {
+    const username = modalAddMemberInput?.value.trim();
+    if (!state.roomCode || !username) return;
+    sendWs({ type: 'room_member_set', roomCode: state.roomCode, username, add: true });
+    modalAddMemberInput.value = '';
+  });
+
+  function accessBadgeHtml(mode) {
+    if (mode === 'locked') return '<span class="perm-badge locked">🔒 Locked</span>';
+    if (mode === 'members') return '<span class="perm-badge">👥 Members Only</span>';
+    return '<span class="perm-badge open">🔓 Friends Open</span>';
+  }
+
+  function escapeHtml(str) {
+    const div = document.createElement('div');
+    div.textContent = String(str ?? '');
+    return div.innerHTML;
+  }
+
+  function renderHomeHub() {
+    if (state.user) {
+      const uname = state.user.username;
+      const dname = state.user.displayName || uname;
+      if (homeUserChip) homeUserChip.textContent = `@${uname}`;
+      if (profileAvatarBadge) {
+        profileAvatarBadge.textContent = dname.slice(0, 1).toUpperCase();
+        profileAvatarBadge.style.background = state.user.avatarColor || '#f43f5e';
+      }
+      if (profileDisplayHeading) profileDisplayHeading.textContent = dname;
+      if (profileUsernameLabel) profileUsernameLabel.textContent = `@${uname}`;
+      if (profileDisplayInput && document.activeElement !== profileDisplayInput) {
+        profileDisplayInput.value = dname;
+      }
+    }
+
+    // Requests badge
+    const reqCount = state.incomingRequests.length;
+    if (friendsReqBadge) {
+      friendsReqBadge.textContent = String(reqCount);
+      friendsReqBadge.classList.toggle('hidden', reqCount === 0);
+    }
+
+    // My & Member Rooms
+    if (myRoomsList) {
+      if (!state.myRooms.length) {
+        myRoomsList.innerHTML = '<div class="home-empty-hint">No saved rooms yet. Create one on the left!</div>';
+      } else {
+        myRoomsList.innerHTML = '';
+        state.myRooms.forEach((rm) => {
+          const row = document.createElement('div');
+          row.className = 'home-row';
+          const liveNote = rm.liveCount > 0 ? `${rm.liveCount} watching${rm.activeMedia ? ` · ${rm.activeMedia}` : ''}` : `Owner @${rm.ownerUsername}`;
+          row.innerHTML = `
+            <div class="home-row-left">
+              <div class="home-row-meta">
+                <strong>${escapeHtml(rm.title)} (${escapeHtml(rm.roomCode)})</strong>
+                <span>${escapeHtml(liveNote)}</span>
+              </div>
+            </div>
+            <div class="home-row-actions">
+              ${accessBadgeHtml(rm.accessMode)}
+              ${rm.isOwner ? `<button type="button" class="btn btn-ghost btn-xs toggle-lock-btn">${rm.accessMode === 'locked' ? 'Unlock' : 'Lock'}</button>` : ''}
+              <button type="button" class="btn btn-primary btn-xs open-room-btn">Open →</button>
+            </div>
+          `;
+          row.querySelector('.open-room-btn').addEventListener('click', () => enterRoom(rm.roomCode));
+          row.querySelector('.toggle-lock-btn')?.addEventListener('click', () => {
+            const next = rm.accessMode === 'locked' ? 'friends' : 'locked';
+            sendWs({ type: 'room_set_access', roomCode: rm.roomCode, accessMode: next });
+          });
+          myRoomsList.appendChild(row);
+        });
+      }
+    }
+
+    // Friend Requests
+    if (friendRequestsSection && friendRequestsList) {
+      const hasAny = state.incomingRequests.length > 0 || state.outgoingRequests.length > 0;
+      friendRequestsSection.classList.toggle('hidden', !hasAny);
+      friendRequestsList.innerHTML = '';
+      state.incomingRequests.forEach((req) => {
+        const row = document.createElement('div');
+        row.className = 'home-row';
+        row.innerHTML = `
+          <div class="home-row-left">
+            <div class="home-row-meta">
+              <strong>${escapeHtml(req.displayName)} (@${escapeHtml(req.username)})</strong>
+              <span>Wants to be your friend</span>
+            </div>
+          </div>
+          <div class="home-row-actions">
+            <button type="button" class="btn btn-primary btn-xs accept-btn">Accept ✓</button>
+            <button type="button" class="btn btn-ghost btn-xs decline-btn">Decline</button>
+          </div>
+        `;
+        row.querySelector('.accept-btn').addEventListener('click', () => sendWs({ type: 'friend_respond', userId: req.id, accept: true }));
+        row.querySelector('.decline-btn').addEventListener('click', () => sendWs({ type: 'friend_respond', userId: req.id, accept: false }));
+        friendRequestsList.appendChild(row);
+      });
+      state.outgoingRequests.forEach((req) => {
+        const row = document.createElement('div');
+        row.className = 'home-row';
+        row.innerHTML = `
+          <div class="home-row-left">
+            <div class="home-row-meta">
+              <strong>${escapeHtml(req.displayName)} (@${escapeHtml(req.username)})</strong>
+              <span>Request sent · waiting for approval</span>
+            </div>
+          </div>
+          <div class="home-row-actions"><span class="perm-badge">Pending</span></div>
+        `;
+        friendRequestsList.appendChild(row);
+      });
+    }
+
+    // Friends list
+    if (friendsList) {
+      if (!state.friends.length) {
+        friendsList.innerHTML = '<div class="home-empty-hint">No friends added yet. Enter their @username above to send a friend request!</div>';
+      } else {
+        friendsList.innerHTML = '';
+        state.friends.forEach((f) => {
+          const row = document.createElement('div');
+          row.className = 'home-row';
+          let sub = f.online ? 'Online' : 'Offline';
+          if (f.activeRoomCode) {
+            sub = `In Room ${f.activeRoomCode}${f.activeRoomMedia ? ` · Watching ${f.activeRoomMedia}` : ''}`;
+          }
+          let actionHtml = '';
+          if (f.activeRoomCode) {
+            if (f.canJoin) {
+              actionHtml = `${accessBadgeHtml(f.roomAccessMode)} <button type="button" class="btn btn-primary btn-xs join-friend-btn">Join Room →</button>`;
+            } else {
+              actionHtml = `<span class="perm-badge locked">🔒 ${f.roomAccessMode === 'members' ? 'Members Only' : 'Locked'}</span>`;
+            }
+          }
+          row.innerHTML = `
+            <div class="home-row-left">
+              <span class="friend-dot ${f.online ? 'online' : ''}"></span>
+              <div class="home-row-meta">
+                <strong>${escapeHtml(f.displayName)} (@${escapeHtml(f.username)})</strong>
+                <span>${escapeHtml(sub)}</span>
+              </div>
+            </div>
+            <div class="home-row-actions">
+              ${actionHtml}
+              <button type="button" class="btn btn-ghost btn-xs remove-friend-btn" title="Remove friend">✕</button>
+            </div>
+          `;
+          row.querySelector('.join-friend-btn')?.addEventListener('click', () => enterRoom(f.activeRoomCode));
+          row.querySelector('.remove-friend-btn')?.addEventListener('click', () => sendWs({ type: 'friend_remove', userId: f.id }));
+          friendsList.appendChild(row);
+        });
+      }
+    }
+
+    // Profile -> Room member select
+    if (memberRoomSelect) {
+      const owned = state.myRooms.filter((r) => r.isOwner);
+      const prev = memberRoomSelect.value;
+      memberRoomSelect.innerHTML = owned.length
+        ? owned.map((r) => `<option value="${escapeHtml(r.roomCode)}">${escapeHtml(r.title)} (${escapeHtml(r.roomCode)})</option>`).join('')
+        : '<option value="">Create a room first</option>';
+      if (owned.some((r) => r.roomCode === prev)) {
+        memberRoomSelect.value = prev;
+      }
+    }
+    renderProfileMembers();
+  }
+
+  function renderProfileMembers() {
+    if (!profileMembersList || !memberRoomSelect) return;
+    const code = memberRoomSelect.value;
+    const rm = state.myRooms.find((r) => r.roomCode === code);
+    if (!rm || !rm.members?.length) {
+      profileMembersList.innerHTML = '<div class="home-empty-hint">No extra room members added for this room yet.</div>';
+      return;
+    }
+    profileMembersList.innerHTML = '';
+    rm.members.forEach((m) => {
+      const row = document.createElement('div');
+      row.className = 'home-row';
+      row.innerHTML = `
+        <div class="home-row-left">
+          <div class="home-row-meta">
+            <strong>${escapeHtml(m.displayName)} (@${escapeHtml(m.username)})</strong>
+            <span>Permanent member access</span>
+          </div>
+        </div>
+        <div class="home-row-actions">
+          <button type="button" class="btn btn-ghost btn-xs rm-mem-btn">Remove</button>
+        </div>
+      `;
+      row.querySelector('.rm-mem-btn').addEventListener('click', () => {
+        sendWs({ type: 'room_member_set', roomCode: code, username: m.username, add: false });
+      });
+      profileMembersList.appendChild(row);
+    });
+  }
+
+  function renderRoomPermissions() {
+    const rs = state.roomSettings;
+    if (!roomAccessBtn || !roomAccessLabel) return;
+    if (!rs) {
+      roomAccessBtn.classList.add('hidden');
+      return;
+    }
+    roomAccessBtn.classList.remove('hidden');
+    const labels = {
+      friends: '🔓 Friends Open',
+      members: '👥 Members Only',
+      locked: '🔒 Room Locked',
+    };
+    roomAccessLabel.textContent = labels[rs.accessMode] || '🔓 Friends Open';
+    const isOwner = state.user && rs.ownerId === state.user.id;
+    roomAccessBtn.disabled = !isOwner;
+    roomAccessBtn.title = isOwner ? 'Click to lock/unlock room or manage members' : `Owned by @${rs.ownerUsername}`;
+    renderRoomMembersModal();
+  }
+
+  function renderRoomMembersModal() {
+    const rs = state.roomSettings;
+    if (!rs || !modalRoomCodeTitle || !modalAccessSelect || !modalMembersList) return;
+    modalRoomCodeTitle.textContent = rs.roomCode;
+    modalAccessSelect.value = rs.accessMode || 'friends';
+    const isOwner = state.user && rs.ownerId === state.user.id;
+    modalAccessSelect.disabled = !isOwner;
+    modalMemberControls?.classList.toggle('hidden', !isOwner);
+    modalMembersList.innerHTML = '';
+    if (!rs.members?.length) {
+      modalMembersList.innerHTML = '<div class="home-empty-hint">No members added yet. Add your friend @username above!</div>';
+      return;
+    }
+    rs.members.forEach((m) => {
+      const row = document.createElement('div');
+      row.className = 'home-row';
+      row.innerHTML = `
+        <div class="home-row-left">
+          <div class="home-row-meta">
+            <strong>${escapeHtml(m.displayName)} (@${escapeHtml(m.username)})</strong>
+          </div>
+        </div>
+        ${isOwner ? '<div class="home-row-actions"><button type="button" class="btn btn-ghost btn-xs rm-modal-mem">Remove</button></div>' : ''}
+      `;
+      row.querySelector('.rm-modal-mem')?.addEventListener('click', () => {
+        sendWs({ type: 'room_member_set', roomCode: rs.roomCode, username: m.username, add: false });
+      });
+      modalMembersList.appendChild(row);
+    });
+  }
 
   // Toast helper
   let toastTimeout = null;
@@ -426,30 +952,6 @@
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
 
-  // Join flow
-  joinForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const name = nameInput.value.trim();
-    if (!name) return;
-    const code = (roomCodeInput.value.trim() || randomRoomCode())
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '')
-      .slice(0, 16);
-
-    state.name = name;
-    state.roomCode = code;
-    localStorage.setItem('twogether_name', name);
-
-    const targetUrl = `${window.location.origin}/?room=${encodeURIComponent(code)}`;
-    window.history.replaceState(null, '', targetUrl);
-    roomCodeDisplay.textContent = code;
-
-    lobbyOverlay.classList.add('hidden');
-    appShell.classList.remove('hidden');
-
-    connectWebSocket();
-  });
-
   // Invite copy
   copyInviteBtn.addEventListener('click', async () => {
     const publicBase = new URLSearchParams(window.location.search).get('publicBase');
@@ -473,6 +975,8 @@
   function setConnStatus(status, label) {
     connectionPill.className = `status-pill ${status}`;
     connectionText.textContent = label;
+    if (homeConnPill) homeConnPill.className = `status-pill ${status}`;
+    if (homeConnText) homeConnText.textContent = label;
   }
 
   function connectWebSocket() {
@@ -489,7 +993,15 @@
     ws.addEventListener('open', () => {
       setConnStatus('connected', 'Live');
       state.bestRtt = Infinity;
-      sendWs({ type: 'join', roomCode: state.roomCode, name: state.name });
+
+      if (state.pendingAction) {
+        sendWs(state.pendingAction);
+        state.pendingAction = null;
+      } else if (state.authToken) {
+        sendWs({ type: 'auth_resume', token: state.authToken });
+      } else {
+        sendWs({ type: 'auth_resume', token: '' });
+      }
 
       // Rapid initial clock sync pings
       for (let i = 0; i < 3; i++) {
@@ -499,7 +1011,7 @@
         sendWs({ type: 'ping', t0: Date.now() });
       }, 12000);
 
-      if (state.mediaLoaded) {
+      if (state.inRoom && state.mediaLoaded) {
         sendMediaInfo();
       }
     });
@@ -521,6 +1033,8 @@
     });
   }
 
+  connectWebSocket();
+
   function handleServerMessage(msg) {
     switch (msg.type) {
       case 'pong': {
@@ -534,16 +1048,125 @@
         break;
       }
 
+      case 'auth_required': {
+        state.googleEnabled = Boolean(msg.googleEnabled);
+        state.user = null;
+        state.inRoom = false;
+        homeHub?.classList.add('hidden');
+        appShell.classList.add('hidden');
+        lobbyOverlay.classList.remove('hidden');
+        break;
+      }
+
+      case 'auth_error': {
+        if (authErrorBox) {
+          authErrorBox.textContent = msg.message || 'Authentication failed.';
+          authErrorBox.classList.remove('hidden');
+        }
+        break;
+      }
+
+      case 'auth_ok': {
+        state.authToken = msg.token;
+        localStorage.setItem('twogether_token', msg.token);
+        state.user = msg.user;
+        state.name = msg.user?.displayName || msg.user?.username || 'User';
+        localStorage.setItem('twogether_name', state.name);
+        state.googleEnabled = Boolean(msg.googleEnabled);
+        state.friends = msg.friends || [];
+        state.incomingRequests = msg.incomingRequests || [];
+        state.outgoingRequests = msg.outgoingRequests || [];
+        state.myRooms = msg.rooms || [];
+        authForm?.classList.remove('hidden');
+        googleUsernameBox?.classList.add('hidden');
+        authErrorBox?.classList.add('hidden');
+        lobbyOverlay.classList.add('hidden');
+        renderHomeHub();
+        if (state.inRoom && state.roomCode) {
+          sendWs({ type: 'join', roomCode: state.roomCode, token: state.authToken });
+        } else {
+          homeHub?.classList.remove('hidden');
+          appShell.classList.add('hidden');
+        }
+        break;
+      }
+
+      case 'social_state': {
+        if (msg.user) state.user = msg.user;
+        state.friends = msg.friends || [];
+        state.incomingRequests = msg.incomingRequests || [];
+        state.outgoingRequests = msg.outgoingRequests || [];
+        state.myRooms = msg.rooms || [];
+        renderHomeHub();
+        break;
+      }
+
+      case 'social_error': {
+        if (friendActionMsg && !hubPaneFriends?.classList.contains('hidden')) {
+          friendActionMsg.textContent = msg.message || 'Action failed.';
+          friendActionMsg.style.color = '#fda4af';
+        }
+        showToast(msg.message || 'Could not complete action');
+        break;
+      }
+
+      case 'social_toast': {
+        if (friendActionMsg && !hubPaneFriends?.classList.contains('hidden')) {
+          friendActionMsg.textContent = msg.message || '';
+          friendActionMsg.style.color = '#6ee7b7';
+        }
+        showToast(msg.message || '');
+        break;
+      }
+
+      case 'room_created': {
+        if (msg.roomCode) {
+          enterRoom(msg.roomCode);
+        }
+        break;
+      }
+
+      case 'room_permissions': {
+        state.roomSettings = msg.roomSettings;
+        renderRoomPermissions();
+        break;
+      }
+
+      case 'join_error': {
+        state.inRoom = false;
+        appShell.classList.add('hidden');
+        if (msg.code === 'auth_required') {
+          lobbyOverlay.classList.remove('hidden');
+          homeHub?.classList.add('hidden');
+        } else {
+          homeHub?.classList.remove('hidden');
+          if (homeJoinError) {
+            homeJoinError.textContent = msg.message || 'Cannot join room.';
+            homeJoinError.classList.remove('hidden');
+          }
+          showToast(msg.message || 'Cannot join room');
+        }
+        break;
+      }
+
       case 'room_state': {
+        state.inRoom = true;
         state.youId = msg.youId;
         state.roomCode = msg.roomCode;
+        state.roomSettings = msg.roomSettings || null;
         state.ffmpegAvailable = Boolean(msg.ffmpegAvailable);
         state.cloudHosted = Boolean(msg.cloudHosted);
         if (state.cloudHosted) {
           hostPickBtn.classList.add('hidden');
           hostPickHeroBtn.classList.add('hidden');
         }
+        updateBrowserUrlWithRoom(msg.roomCode);
         roomCodeDisplay.textContent = msg.roomCode;
+        renderRoomPermissions();
+        lobbyOverlay.classList.add('hidden');
+        homeHub?.classList.add('hidden');
+        appShell.classList.remove('hidden');
+
         state.peers = msg.peers || [];
         renderPeers();
 
