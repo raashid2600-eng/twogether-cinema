@@ -51,6 +51,9 @@
   const toggleCallBtn = document.getElementById('toggleCallBtn');
   const callBtnLabel = document.getElementById('callBtnLabel');
   const installAppBtn = document.getElementById('installAppBtn');
+  const sourcesMenuWrap = document.getElementById('sourcesMenuWrap');
+  const sourcesMenuBtn = document.getElementById('sourcesMenuBtn');
+  const sourcesMenuPanel = document.getElementById('sourcesMenuPanel');
   const theaterBtn = document.getElementById('theaterBtn');
   const toggleChatBtn = document.getElementById('toggleChatBtn');
   const unreadBadge = document.getElementById('unreadBadge');
@@ -201,6 +204,29 @@
       installAppBtn.classList.add('hidden');
     } else if (isIosDevice) {
       showToast('Tap Share (⎙) at bottom → "Add to Home Screen"');
+    }
+  });
+
+  function closeSourcesMenu() {
+    if (!sourcesMenuPanel) return;
+    sourcesMenuPanel.classList.add('hidden');
+    sourcesMenuBtn?.setAttribute('aria-expanded', 'false');
+  }
+
+  sourcesMenuBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const opening = sourcesMenuPanel.classList.contains('hidden');
+    sourcesMenuPanel.classList.toggle('hidden', !opening);
+    sourcesMenuBtn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+  });
+
+  sourcesMenuPanel?.addEventListener('click', () => {
+    closeSourcesMenu();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (sourcesMenuWrap && !sourcesMenuWrap.contains(e.target)) {
+      closeSourcesMenu();
     }
   });
 
@@ -683,11 +709,12 @@
 
       const nameEl = document.createElement('div');
       nameEl.className = 'peer-name';
-      const dot = document.createElement('span');
-      dot.className = 'peer-dot';
+      const avatar = document.createElement('span');
+      avatar.className = `peer-avatar ${peer.id === state.youId ? 'self' : ''}`;
+      avatar.textContent = (peer.name || 'G').trim().charAt(0).toUpperCase();
       const label = document.createElement('span');
       label.textContent = peer.id === state.youId ? `${peer.name} (You)` : peer.name;
-      nameEl.append(dot, label);
+      nameEl.append(avatar, label);
 
       const fileEl = document.createElement('div');
       fileEl.className = 'peer-file';
