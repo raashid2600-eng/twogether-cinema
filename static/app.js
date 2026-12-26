@@ -355,7 +355,9 @@
 
   // Invite copy
   copyInviteBtn.addEventListener('click', async () => {
-    const url = `${window.location.origin}/?room=${encodeURIComponent(state.roomCode)}`;
+    const publicBase = new URLSearchParams(window.location.search).get('publicBase');
+    const origin = (publicBase && /^https?:\/\//i.test(publicBase)) ? publicBase.replace(/\/$/, '') : window.location.origin;
+    const url = `${origin}/?room=${encodeURIComponent(state.roomCode)}`;
     try {
       await navigator.clipboard.writeText(url);
       showToast('Invite link copied — send it to your partner ♥');

@@ -14,6 +14,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -339,8 +340,39 @@ def pick_initial_url(mode: str, local_base: str) -> str:
     if mode == "local":
         return f"{local_base}/?room={DEFAULT_ROOM}"
     if check_health(FUNNEL_BASE_URL, timeout=1.8):
-        return f"{FUNNEL_BASE_URL}/?room={DEFAULT_ROOM}"
+        pub = urllib.parse.quote(FUNNEL_BASE_URL, safe="")
+        return f"{local_base}/?room={DEFAULT_ROOM}&publicBase={pub}"
     return f"{local_base}/?room={DEFAULT_ROOM}"
+
+
+_PERM_REFS: list = []
+
+
+def attach_native_permissions(win: webview.Window) -> bool:
+    """Grant camera, mic, and clipboard permissions natively via WebView2 without browser popups."""
+    try:
+        from Microsoft.Web.WebView2.Core import CoreWebView2PermissionState  # type: ignore
+        from System import Action  # type: ignore
+
+        attached = {"ok": False}
+
+        def _on_perm(_sender, args) -> None:
+            args.State = CoreWebView2PermissionState.Allow
+
+        def _wire() -> None:
+            wv = getattr(getattr(win, "native", None), "webview", None)
+            core = getattr(wv, "CoreWebView2", None)
+            if core is not None:
+                _PERM_REFS.append(_on_perm)
+                core.PermissionRequested += _on_perm
+                attached["ok"] = True
+
+        native = getattr(win, "native", None)
+        if native is not None:
+            native.Invoke(Action(_wire))
+        return attached["ok"]
+    except Exception:
+        return False
 
 
 class SplashApi:
@@ -388,8 +420,12 @@ def boot_sequence(splash: webview.Window, main_win: webview.Window, api: SplashA
     if api.cancelled:
         return
 
-    route_label = "Public Funnel ready" if "tail" in target_url else ("Cloud Theater ready" if "onrender" in target_url else "Local Host ready")
+    route_label = "Public Funnel ready" if "publicBase" in target_url else ("Cloud Theater ready" if "onrender" in target_url else "Local Host ready")
     _safe_boot_ui(splash, "OPENING THEATER", f"{route_label} — Room {DEFAULT_ROOM}", 92)
+    for _ in range(15):
+        if attach_native_permissions(main_win):
+            break
+        time.sleep(0.1)
     main_win.load_url(target_url)
     time.sleep(0.65)
     if api.cancelled:
