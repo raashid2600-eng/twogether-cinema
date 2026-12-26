@@ -15,6 +15,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
@@ -27,7 +28,7 @@ from websockets.asyncio.server import Request, Response, ServerConnection, serve
 from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 STATIC_DIR = BASE_DIR / "static"
 BIN_DIR = BASE_DIR / "bin"
 EXT_DIR = BASE_DIR / "extension"
@@ -41,9 +42,16 @@ MAX_CLOUD_UPLOAD_BYTES = 450 * 1024 * 1024
 
 def find_binary(name: str) -> str | None:
     exe = f"{name}.exe" if os.name == "nt" else name
-    local_candidate = BIN_DIR / exe
-    if local_candidate.is_file():
-        return str(local_candidate)
+    candidates = [
+        BIN_DIR / exe,
+        Path(sys.executable).resolve().parent / "bin" / exe,
+        Path.cwd() / "bin" / exe,
+        Path.home() / "OneDrive" / "Desktop" / "tele" / "bin" / exe,
+        Path.home() / "Desktop" / "tele" / "bin" / exe,
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
     return shutil.which(name)
 
 
@@ -355,7 +363,7 @@ async def start_host_stream(room: Room, file_path: Path) -> HostStream:
     )
 
     audio_args = (
-        ["-c:a", "aac", "-b:a", "128k", "-ac", "2"]
+        ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2"]
         if a_stream is not None
         else ["-an"]
     )
@@ -371,11 +379,14 @@ async def start_host_stream(room: Room, file_path: Path) -> HostStream:
         "-probesize", "5000000",
         "-analyzeduration", "5000000",
         "-fflags", "+genpts",
+        "-avoid_negative_ts", "make_zero",
         "-i", str(file_path),
         "-map", "0:v:0",
         *(["-map", "0:a:0"] if a_stream is not None else []),
         *video_args,
         *audio_args,
+        "-muxdelay", "0",
+        "-muxpreload", "0",
         "-f", "hls",
         "-hls_time", "2",
         "-hls_list_size", "0",

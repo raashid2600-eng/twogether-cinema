@@ -150,6 +150,8 @@
     loadSeq: 0,
     hls: null,
     ffmpegAvailable: false,
+    audioUnlocked: false,
+    wakeLock: null,
     playerMode: 'video', // 'video' | 'youtube'
     ytPlayer: null,
     ytLastTime: 0,
@@ -164,19 +166,81 @@
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
 
+  const isStandaloneApp =
+    window.matchMedia?.('(display-mode: standalone)')?.matches ||
+    window.navigator.standalone === true ||
+    navigator.userAgent.includes('TwoGetherDesktop');
+  const isIosDevice = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+
+  if (!isStandaloneApp && isIosDevice) {
+    installAppBtn.classList.remove('hidden');
+  }
+
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredInstallPrompt = e;
-    installAppBtn.classList.remove('hidden');
+    if (!isStandaloneApp) {
+      installAppBtn.classList.remove('hidden');
+    }
+  });
+
+  window.addEventListener('appinstalled', () => {
+    state.deferredInstallPrompt = null;
+    installAppBtn.classList.add('hidden');
+    showToast('TwoGether installed on your device ♥');
   });
 
   installAppBtn.addEventListener('click', async () => {
-    if (!state.deferredInstallPrompt) return;
-    state.deferredInstallPrompt.prompt();
-    await state.deferredInstallPrompt.userChoice;
-    state.deferredInstallPrompt = null;
-    installAppBtn.classList.add('hidden');
+    if (state.deferredInstallPrompt) {
+      state.deferredInstallPrompt.prompt();
+      await state.deferredInstallPrompt.userChoice;
+      state.deferredInstallPrompt = null;
+      installAppBtn.classList.add('hidden');
+    } else if (isIosDevice) {
+      showToast('Tap Share (⎙) at bottom → "Add to Home Screen"');
+    }
   });
+
+  async function requestWakeLock() {
+    if (!('wakeLock' in navigator) || state.wakeLock) return;
+    try {
+      state.wakeLock = await navigator.wakeLock.request('screen');
+      state.wakeLock.addEventListener('release', () => {
+        state.wakeLock = null;
+      });
+    } catch {
+      // Ignore on unsupported devices
+    }
+  }
+
+  function releaseWakeLock() {
+    if (state.wakeLock) {
+      state.wakeLock.release().catch(() => {});
+      state.wakeLock = null;
+    }
+  }
+
+  function updateMediaSession(title, playing) {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new window.MediaMetadata({
+        title: title || 'TwoGether Watch Party',
+        artist: state.roomCode ? `Room ${state.roomCode}` : 'TwoGether Cinema',
+        artwork: [
+          { src: '/static/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: '/static/icon-512.png', sizes: '512x512', type: 'image/png' },
+        ],
+      });
+      navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+      navigator.mediaSession.setActionHandler('play', () => playActivePlayer().catch(() => {}));
+      navigator.mediaSession.setActionHandler('pause', () => pauseActivePlayer());
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (Number.isFinite(details?.seekTime)) setPlayerTime(details.seekTime);
+      });
+    } catch {
+      // Ignore MediaSession errors
+    }
+  }
 
   // Init defaults from URL
   function getRoomFromUrl() {
@@ -733,19 +797,36 @@
 
     const dur = getPlayerDuration();
     const cur = getPlayerTime();
-    if (Math.abs(cur - target) > 0.45 && Number.isFinite(target) && (!dur || target <= dur)) {
-      setPlayerTime(target);
+    if (Math.abs(cur - target) > 0.65 && Number.isFinite(target) && (!dur || target <= dur)) {
+      if (state.playerMode === 'video' && movieVideo.readyState === 0) {
+        movieVideo.addEventListener(
+          'loadedmetadata',
+          () => {
+            const latestTarget = computeTargetPosition(state.playback);
+            const d = getPlayerDuration();
+            if (Math.abs(getPlayerTime() - latestTarget) > 0.65 && (!d || latestTarget <= d)) {
+              suppressLocal(500);
+              setPlayerTime(latestTarget);
+            }
+          },
+          { once: true }
+        );
+      } else if (state.playerMode !== 'video' || movieVideo.buffered.length > 0 || target > 0.5) {
+        setPlayerTime(target);
+      }
     }
 
     setPlayerRate(pb.playbackRate || 1);
 
     if (pb.isPlaying) {
+      updateMediaSession(state.mediaName, true);
+      requestWakeLock();
       try {
         await playActivePlayer();
         autoplayPrompt.classList.add('hidden');
         setSyncBadge('synced', actorName ? `Playing (${actorName})` : 'Synced');
       } catch (err) {
-        if (err?.name === 'NotAllowedError') {
+        if (!state.audioUnlocked && err?.name === 'NotAllowedError') {
           autoplayPrompt.classList.remove('hidden');
           setSyncBadge('adjusting', 'Tap to start audio');
         } else {
@@ -758,7 +839,9 @@
                 if (state.playback.isPlaying && movieVideo.paused) {
                   suppressLocal(400);
                   movieVideo.play().catch((e2) => {
-                    if (e2?.name === 'NotAllowedError') autoplayPrompt.classList.remove('hidden');
+                    if (!state.audioUnlocked && e2?.name === 'NotAllowedError') {
+                      autoplayPrompt.classList.remove('hidden');
+                    }
                   });
                 }
               },
@@ -770,6 +853,8 @@
     } else {
       autoplayPrompt.classList.add('hidden');
       pauseActivePlayer();
+      updateMediaSession(state.mediaName, false);
+      releaseWakeLock();
       setSyncBadge('synced', actorName ? `Paused by ${actorName}` : 'Paused');
     }
   }
@@ -777,23 +862,24 @@
   // Gentle continuous drift correction
   state.driftTimer = setInterval(() => {
     if (!state.mediaLoaded || !state.playback.isPlaying) return;
-    if (isPlayerPaused() || (state.playerMode === 'video' && movieVideo.seeking)) return;
+    if (isPlayerPaused()) return;
+    if (state.playerMode === 'video' && (movieVideo.seeking || movieVideo.readyState < 3)) return;
 
     const target = computeTargetPosition(state.playback);
     const diff = target - getPlayerTime(); // + means we are behind
     const absDiff = Math.abs(diff);
     const dur = getPlayerDuration();
 
-    if (absDiff > 0.9) {
-      suppressLocal(600);
+    if (absDiff > 2.5) {
+      suppressLocal(650);
       if (!dur || target <= dur) {
         setPlayerTime(target);
       }
       setPlayerRate(state.playback.playbackRate || 1);
       setSyncBadge('adjusting', `Resynced (${diff > 0 ? '+' : ''}${diff.toFixed(1)}s)`);
-    } else if (absDiff > 0.25 && state.playerMode === 'video') {
+    } else if (absDiff > 0.3 && state.playerMode === 'video') {
       const baseRate = state.playback.playbackRate || 1;
-      movieVideo.playbackRate = diff > 0 ? Math.min(baseRate * 1.04, 1.15) : Math.max(baseRate * 0.96, 0.85);
+      movieVideo.playbackRate = diff > 0 ? Math.min(baseRate * 1.05, 1.15) : Math.max(baseRate * 0.95, 0.85);
       setSyncBadge('adjusting', 'Catching up…');
     } else {
       const baseRate = state.playback.playbackRate || 1;
@@ -828,12 +914,16 @@
   }
 
   movieVideo.addEventListener('play', () => {
+    requestWakeLock();
+    if (state.mediaLoaded) updateMediaSession(state.mediaName, true);
     if (state.playerMode !== 'video' || isSuppressed() || !state.mediaLoaded) return;
     emitPlayback('play');
     setSyncBadge('synced', 'Synced');
   });
 
   movieVideo.addEventListener('pause', () => {
+    releaseWakeLock();
+    if (state.mediaLoaded) updateMediaSession(state.mediaName, false);
     if (state.playerMode !== 'video' || isSuppressed() || !state.mediaLoaded || movieVideo.seeking) return;
     emitPlayback('pause');
     setSyncBadge('synced', 'Paused');
@@ -855,18 +945,40 @@
   });
 
   autoplayUnlockBtn.addEventListener('click', () => {
+    state.audioUnlocked = true;
     autoplayPrompt.classList.add('hidden');
     if (state.receivingScreen) {
       movieVideo.play().catch(() => {});
       return;
     }
     suppressLocal(650);
-    playActivePlayer().catch(() => {});
+    if (state.playerMode === 'video') {
+      movieVideo.muted = false;
+    }
     const target = computeTargetPosition(state.playback);
     const dur = getPlayerDuration();
-    if (Math.abs(getPlayerTime() - target) > 1.2 && Number.isFinite(target) && (!dur || target <= dur)) {
+    if (Math.abs(getPlayerTime() - target) > 1.5 && Number.isFinite(target) && (!dur || target <= dur)) {
       setPlayerTime(target);
+    } else if (state.playerMode === 'video' && movieVideo.buffered.length > 0) {
+      const bufStart = movieVideo.buffered.start(0);
+      if (movieVideo.currentTime < bufStart) {
+        movieVideo.currentTime = bufStart + 0.03;
+      }
     }
+    playActivePlayer().catch(() => {
+      if (state.playerMode === 'video') {
+        movieVideo.addEventListener(
+          'canplay',
+          () => {
+            if (state.playback.isPlaying && movieVideo.paused) {
+              suppressLocal(400);
+              movieVideo.play().catch(() => {});
+            }
+          },
+          { once: true }
+        );
+      }
+    });
     setSyncBadge('synced', 'Synced');
   });
 
@@ -1059,11 +1171,14 @@
 
     clearVideoError();
     state.loadSeq += 1;
+    state.playerMode = 'video';
     state.mediaLoaded = false;
     state.mediaName = stream.name;
     state.mediaSize = null;
     state.mediaDuration = stream.duration || null;
 
+    ytPlayerContainer.classList.add('hidden');
+    movieVideo.classList.remove('hidden');
     movieVideo.srcObject = null;
     movieVideo.muted = false;
     movieVideo.controls = true;
@@ -1079,32 +1194,63 @@
       if (stream.subtitleUrl) {
         attachRemoteSubtitles(stream.subtitleUrl, 'Embedded Subtitles');
       }
+      updateMediaSession(stream.name, !!(initialPlayback || state.playback)?.isPlaying);
       sendMediaInfo();
       applyRemotePlayback(initialPlayback || state.playback, 'joined');
       showToast(`Ready: ${stream.name}`);
     };
 
     if (window.Hls && window.Hls.isSupported()) {
+      const initPos = initialPlayback ? computeTargetPosition(initialPlayback) : 0;
       const hls = new window.Hls({
         enableWorker: true,
         lowLatencyMode: false,
-        startPosition: 0,
+        startPosition: Number.isFinite(initPos) && initPos > 0.5 ? initPos : 0,
         maxBufferLength: 60,
         maxMaxBufferLength: 120,
         startFragPrefetch: true,
       });
       state.hls = hls;
+      let mediaRecoverCount = 0;
+      let lastMediaRecoverAt = 0;
       hls.loadSource(stream.url);
       hls.attachMedia(movieVideo);
       hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
         onReady();
+      });
+      hls.on(window.Hls.Events.FRAG_BUFFERED, () => {
+        if (!state.mediaLoaded || movieVideo.seeking || movieVideo.buffered.length === 0) return;
+        const bufStart = movieVideo.buffered.start(0);
+        if (movieVideo.currentTime < 2.5 && bufStart < 2.5 && movieVideo.currentTime < bufStart - 0.15) {
+          suppressLocal(450);
+          movieVideo.currentTime = bufStart + 0.02;
+        }
+        if (state.audioUnlocked && state.playback.isPlaying && movieVideo.paused) {
+          suppressLocal(400);
+          movieVideo.play().catch(() => {});
+        }
       });
       hls.on(window.Hls.Events.ERROR, (_evt, data) => {
         if (data?.fatal) {
           if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
             hls.startLoad();
           } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
-            hls.recoverMediaError();
+            const now = Date.now();
+            if (now - lastMediaRecoverAt > 10000) {
+              mediaRecoverCount = 0;
+            }
+            mediaRecoverCount += 1;
+            lastMediaRecoverAt = now;
+            if (mediaRecoverCount === 1) {
+              hls.recoverMediaError();
+            } else if (mediaRecoverCount === 2) {
+              hls.swapAudioCodec();
+              hls.recoverMediaError();
+            } else {
+              hls.destroy();
+              state.hls = null;
+              showVideoError('Playback stream hit a media error. Click Open Movie to reload.');
+            }
           } else {
             showVideoError('Stream interrupted. Try loading the movie again.');
           }
