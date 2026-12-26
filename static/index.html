@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=14" />
+  <link rel="stylesheet" href="/static/styles.css?v=15" />
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true">
@@ -477,6 +477,40 @@
     </div>
   </div>
 
+  <!-- Call Choice Modal (Asks before enabling camera) -->
+  <div id="callChoiceModal" class="ott-modal hidden" role="dialog" aria-modal="true">
+    <div class="ott-card">
+      <div class="ott-header">
+        <div>
+          <span class="card-eyebrow">VOICE &amp; VIDEO CALL</span>
+          <h3>How do you want to join the call?</h3>
+        </div>
+        <button id="closeCallChoiceBtn" type="button" class="btn btn-ghost btn-xs">✕</button>
+      </div>
+      <p class="ott-desc">
+        Choose whether to keep your camera off or join with video. You can toggle camera or mic anytime during the call.
+      </p>
+
+      <div class="ott-options">
+        <div class="ott-option featured">
+          <div class="ott-option-info">
+            <strong>🎙️ Voice Only <span class="ott-tag">Camera Off</span></strong>
+            <span>Talk clearly while watching together without turning on your camera.</span>
+          </div>
+          <button id="startVoiceCallBtn" type="button" class="btn btn-primary btn-xs">Join Voice</button>
+        </div>
+
+        <div class="ott-option">
+          <div class="ott-option-info">
+            <strong>📹 Video + Voice <span class="ott-tag">Camera On</span></strong>
+            <span>Share both your camera and microphone in the picture-in-picture dock.</span>
+          </div>
+          <button id="startVideoCallBtn" type="button" class="btn btn-soft btn-xs">Join Video</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Hidden file inputs -->
   <input id="movieFileInput" type="file" accept="video/*,.mp4,.webm,.mov,.m4v,.mkv,.avi,.ogv,.ts,.wmv,.flv" class="hidden" />
   <input id="convertFileInput" type="file" accept="video/*,.mp4,.webm,.mov,.m4v,.mkv,.avi,.ogv,.ts,.wmv,.flv" class="hidden" />
@@ -485,6 +519,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
-  <script src="/static/app.js?v=14"></script>
+  <script src="/static/app.js?v=15"></script>
 </body>
 </html>

@@ -45,6 +45,10 @@
   const videoErrorBox = document.getElementById('videoErrorBox');
   const toggleCallBtn = document.getElementById('toggleCallBtn');
   const callBtnLabel = document.getElementById('callBtnLabel');
+  const callChoiceModal = document.getElementById('callChoiceModal');
+  const closeCallChoiceBtn = document.getElementById('closeCallChoiceBtn');
+  const startVoiceCallBtn = document.getElementById('startVoiceCallBtn');
+  const startVideoCallBtn = document.getElementById('startVideoCallBtn');
   const installAppBtn = document.getElementById('installAppBtn');
   const openSourcesHubBtn = document.getElementById('openSourcesHubBtn');
   const closeSourcesHubBtn = document.getElementById('closeSourcesHubBtn');
@@ -1843,7 +1847,7 @@
     return state.peers.find((p) => p.id !== state.youId) || null;
   }
 
-  async function startCall() {
+  async function startCall({ withVideo = true } = {}) {
     if (!navigator.mediaDevices?.getUserMedia) {
       showToast('Voice/Cam requires HTTPS or localhost');
       return;
@@ -1852,18 +1856,18 @@
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: { width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 24 } },
+        video: withVideo ? { width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 24 } } : false,
       });
       state.localStream = stream;
       state.micOn = true;
-      state.camOn = true;
+      state.camOn = withVideo && stream.getVideoTracks().length > 0;
       state.inCall = true;
 
       localCamVideo.srcObject = stream;
-      localCamPlaceholder.classList.add('hidden');
+      localCamPlaceholder.classList.toggle('hidden', state.camOn);
       callDock.classList.remove('hidden');
       toggleCallBtn.classList.add('active');
-      callBtnLabel.textContent = 'In Call';
+      callBtnLabel.textContent = state.camOn ? 'In Call' : 'Voice On';
       updateCallButtons();
 
       sendWs({ type: 'call_state', camOn: state.camOn, micOn: state.micOn });
@@ -1872,8 +1876,13 @@
       if (partner) {
         maybeStartWebRTCWith(partner.id);
       }
-      showToast('Call started — waiting for partner');
+      showToast(state.camOn ? 'Video call started — waiting for partner' : 'Voice call started (camera off)');
     } catch (err) {
+      if (!withVideo) {
+        showToast('Could not access microphone — check device permissions');
+        console.error(err);
+        return;
+      }
       // Fallback to audio-only if no camera or camera denied
       try {
         const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -2069,8 +2078,23 @@
     if (state.inCall) {
       stopCall(true);
     } else {
-      startCall();
+      callChoiceModal.classList.remove('hidden');
     }
+  });
+
+  closeCallChoiceBtn.addEventListener('click', () => callChoiceModal.classList.add('hidden'));
+  callChoiceModal.addEventListener('click', (e) => {
+    if (e.target === callChoiceModal) callChoiceModal.classList.add('hidden');
+  });
+
+  startVoiceCallBtn.addEventListener('click', () => {
+    callChoiceModal.classList.add('hidden');
+    startCall({ withVideo: false });
+  });
+
+  startVideoCallBtn.addEventListener('click', () => {
+    callChoiceModal.classList.add('hidden');
+    startCall({ withVideo: true });
   });
 
   hangupBtn.addEventListener('click', () => stopCall(true));
@@ -2083,11 +2107,30 @@
     sendWs({ type: 'call_state', camOn: state.camOn, micOn: state.micOn });
   });
 
-  camToggleBtn.addEventListener('click', () => {
+  camToggleBtn.addEventListener('click', async () => {
     if (!state.localStream) return;
     const videoTracks = state.localStream.getVideoTracks();
     if (!videoTracks.length) {
-      showToast('No camera track available');
+      try {
+        const camStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 24 } },
+        });
+        const vTrack = camStream.getVideoTracks()[0];
+        if (!vTrack) return;
+        state.localStream.addTrack(vTrack);
+        if (state.pc) {
+          state.pc.addTrack(vTrack, state.localStream);
+        }
+        localCamVideo.srcObject = state.localStream;
+        state.camOn = true;
+        callBtnLabel.textContent = 'In Call';
+        localCamPlaceholder.classList.add('hidden');
+        updateCallButtons();
+        sendWs({ type: 'call_state', camOn: true, micOn: state.micOn });
+        showToast('Camera turned on');
+      } catch {
+        showToast('Could not access camera');
+      }
       return;
     }
     state.camOn = !state.camOn;
