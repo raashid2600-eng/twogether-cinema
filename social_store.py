@@ -460,15 +460,32 @@ class SocialStore:
             )
             self._conn.commit()
 
-    def forget_saved_room(self, user_id: str, room_code: str) -> None:
+    def delete_or_forget_room(self, user_id: str, room_code: str) -> tuple[bool, list[str]]:
         if not user_id or not room_code:
-            return
+            return False, []
         with self._lock:
+            settings = self.get_room_settings(room_code)
+            if settings and settings["ownerId"] == user_id:
+                rows = self._conn.execute(
+                    "SELECT user_id FROM saved_rooms WHERE room_code = ? UNION SELECT user_id FROM room_members WHERE room_code = ?",
+                    (room_code, room_code),
+                ).fetchall()
+                affected = list({r[0] for r in rows} | {user_id})
+                self._conn.execute("DELETE FROM saved_rooms WHERE room_code = ?", (room_code,))
+                self._conn.execute("DELETE FROM room_members WHERE room_code = ?", (room_code,))
+                self._conn.execute("DELETE FROM room_settings WHERE room_code = ?", (room_code,))
+                self._conn.commit()
+                return True, affected
             self._conn.execute(
                 "DELETE FROM saved_rooms WHERE user_id = ? AND room_code = ?",
                 (user_id, room_code),
             )
+            self._conn.execute(
+                "DELETE FROM room_members WHERE user_id = ? AND room_code = ?",
+                (user_id, room_code),
+            )
             self._conn.commit()
+            return False, [user_id]
 
     def ensure_or_claim_room(self, room_code: str, user_id: str, access_mode: str = "friends", title: str = "") -> dict[str, Any]:
         mode = "locked" if access_mode == "locked" else "friends"
@@ -551,9 +568,11 @@ class SocialStore:
     def can_user_join_room(self, room_code: str, user_id: str | None) -> tuple[bool, str | None, dict[str, Any] | None]:
         if not user_id:
             return False, "Please sign in with your username first.", None
+        if not room_code:
+            return False, "Enter a valid room code.", None
         settings = self.get_room_settings(room_code)
         if not settings:
-            return True, None, None
+            return False, f"No room exists with code {room_code}. Use '+ Create New Room' to create one.", None
         owner_id = settings["ownerId"]
         if owner_id == user_id:
             return True, None, settings
@@ -567,17 +586,14 @@ class SocialStore:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT rs.room_code, MAX(COALESCE(sr.last_joined_at, rs.updated_at)) AS sort_ts
-                FROM room_settings rs
-                LEFT JOIN saved_rooms sr ON sr.room_code = rs.room_code AND sr.user_id = ?
-                LEFT JOIN room_members rm ON rm.room_code = rs.room_code AND rm.user_id = ?
-                WHERE sr.user_id = ? OR rm.user_id = ?
-                   OR (rs.owner_id = ? AND NOT EXISTS (SELECT 1 FROM saved_rooms s2 WHERE s2.room_code = rs.room_code AND s2.user_id = ?))
-                GROUP BY rs.room_code
-                ORDER BY sort_ts DESC
+                SELECT sr.room_code, sr.last_joined_at
+                FROM saved_rooms sr
+                JOIN room_settings rs ON rs.room_code = sr.room_code
+                WHERE sr.user_id = ?
+                ORDER BY sr.last_joined_at DESC
                 LIMIT 24
                 """,
-                (user_id, user_id, user_id, user_id, user_id, user_id),
+                (user_id,),
             ).fetchall()
         out = []
         for r in rows:

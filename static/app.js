@@ -748,7 +748,7 @@
             <div class="saved-room-foot">
               <div style="display:flex;gap:6px;">
                 ${rm.isOwner ? `<button type="button" class="btn btn-ghost btn-xs toggle-lock-btn">${rm.accessMode === 'locked' ? 'Unlock' : 'Lock'}</button>` : ''}
-                <button type="button" class="btn btn-ghost btn-xs forget-room-btn" title="Remove from saved list">✕</button>
+                <button type="button" class="btn btn-ghost btn-xs forget-room-btn" title="${rm.isOwner ? 'Delete room permanently' : 'Remove from saved list'}">${rm.isOwner ? 'Delete' : '✕'}</button>
               </div>
               ${canEnter
                 ? `<button type="button" class="btn btn-primary btn-xs open-room-btn">Enter Room →</button>`
@@ -1168,6 +1168,14 @@
       case 'room_permissions': {
         state.roomSettings = msg.roomSettings;
         renderRoomPermissions();
+        break;
+      }
+
+      case 'room_deleted': {
+        if (state.inRoom && state.roomCode === msg.roomCode) {
+          leaveCurrentRoomToHome();
+        }
+        showToast(msg.message || 'Room deleted');
         break;
       }
 

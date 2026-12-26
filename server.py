@@ -1206,8 +1206,24 @@ async def handle_ws(ws: ServerConnection) -> None:
                     continue
                 code = normalize_room_code(str(data.get("roomCode") or ""))
                 if code:
-                    store.forget_saved_room(ws_user["id"], code)
-                    await push_social_to_users([ws_user["id"]])
+                    if current_room and current_room.code == code and current_client:
+                        await remove_client(current_room, current_client)
+                        current_room = None
+                        current_client = None
+                    deleted_owner, affected = store.delete_or_forget_room(ws_user["id"], code)
+                    if deleted_owner and code in rooms:
+                        live_rm = rooms.pop(code)
+                        stop_host_stream(live_rm)
+                        await broadcast_room(
+                            live_rm,
+                            {"type": "room_deleted", "roomCode": code, "message": f"Room {code} was deleted by the owner."},
+                        )
+                    await push_social_to_users(affected or [ws_user["id"]])
+                    await notify_friends_of(ws_user["id"])
+                    await safe_send(ws, {
+                        "type": "social_toast",
+                        "message": f"Deleted room {code}" if deleted_owner else f"Removed room {code}",
+                    })
                 continue
 
             if msg_type == "social_refresh":
@@ -1243,22 +1259,26 @@ async def handle_ws(ws: ServerConnection) -> None:
                     current_client = None
 
                 raw_code = str(data.get("roomCode") or "").strip()
-                code = normalize_room_code(raw_code) or generate_room_code()
-
-                allowed, reason, rmeta = store.can_user_join_room(code, ws_user["id"])
-                if not allowed:
+                code = normalize_room_code(raw_code)
+                if not code:
                     await safe_send(ws, {
                         "type": "join_error",
-                        "code": "room_locked",
-                        "roomCode": code,
-                        "message": reason or "Room access denied.",
+                        "code": "room_not_found",
+                        "message": "Enter a valid room code to join.",
                     })
                     continue
 
-                if rmeta is None:
-                    rmeta = store.ensure_or_claim_room(code, ws_user["id"], access_mode="friends")
-                else:
-                    store.record_saved_room(ws_user["id"], code)
+                allowed, reason, rmeta = store.can_user_join_room(code, ws_user["id"])
+                if not allowed or rmeta is None:
+                    await safe_send(ws, {
+                        "type": "join_error",
+                        "code": "room_not_found" if rmeta is None else "room_locked",
+                        "roomCode": code,
+                        "message": reason or "Room does not exist or access denied.",
+                    })
+                    continue
+
+                store.record_saved_room(ws_user["id"], code)
 
                 name = ws_user["displayName"] or ws_user["username"]
 
