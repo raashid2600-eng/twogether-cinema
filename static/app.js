@@ -51,9 +51,7 @@
   const toggleCallBtn = document.getElementById('toggleCallBtn');
   const callBtnLabel = document.getElementById('callBtnLabel');
   const installAppBtn = document.getElementById('installAppBtn');
-  const sourcesMenuWrap = document.getElementById('sourcesMenuWrap');
-  const sourcesMenuBtn = document.getElementById('sourcesMenuBtn');
-  const sourcesMenuPanel = document.getElementById('sourcesMenuPanel');
+  const openSourcesHubBtn = document.getElementById('openSourcesHubBtn');
   const theaterBtn = document.getElementById('theaterBtn');
   const toggleChatBtn = document.getElementById('toggleChatBtn');
   const unreadBadge = document.getElementById('unreadBadge');
@@ -207,27 +205,14 @@
     }
   });
 
-  function closeSourcesMenu() {
-    if (!sourcesMenuPanel) return;
-    sourcesMenuPanel.classList.add('hidden');
-    sourcesMenuBtn?.setAttribute('aria-expanded', 'false');
-  }
-
-  sourcesMenuBtn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const opening = sourcesMenuPanel.classList.contains('hidden');
-    sourcesMenuPanel.classList.toggle('hidden', !opening);
-    sourcesMenuBtn.setAttribute('aria-expanded', opening ? 'true' : 'false');
-  });
-
-  sourcesMenuPanel?.addEventListener('click', () => {
-    closeSourcesMenu();
-  });
-
-  document.addEventListener('click', (e) => {
-    if (sourcesMenuWrap && !sourcesMenuWrap.contains(e.target)) {
-      closeSourcesMenu();
+  openSourcesHubBtn?.addEventListener('click', () => {
+    if (!state.mediaLoaded) {
+      emptyStage.classList.remove('hidden');
+      return;
     }
+    const isHidden = emptyStage.classList.contains('hidden');
+    emptyStage.classList.toggle('hidden', !isHidden);
+    openSourcesHubBtn.classList.toggle('active', isHidden);
   });
 
   async function requestWakeLock() {
