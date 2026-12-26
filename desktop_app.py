@@ -349,6 +349,205 @@ def attach_native_permissions(win: webview.Window) -> bool:
         return False
 
 
+OTT_SYNC_JS = r"""
+(() => {
+  if (window.__tgOttHooked) return;
+  window.__tgOttHooked = true;
+
+  let suppressUntil = 0;
+  let lastUrl = location.href;
+  let hookedVideo = null;
+
+  function suppress(ms = 1200) {
+    suppressUntil = Date.now() + ms;
+  }
+
+  function sendEvent(action, video) {
+    try {
+      window.pywebview?.api?.ott_event(
+        action,
+        video ? (video.currentTime || 0) : 0,
+        video ? !video.paused : false,
+        location.href,
+        document.title || ''
+      );
+    } catch {}
+  }
+
+  function seekVideo(v, sec) {
+    if (!v || !Number.isFinite(sec)) return;
+    try {
+      if (location.hostname.includes('netflix.com') && window.netflix?.appContext?.state?.playerApp?.getAPI) {
+        const api = window.netflix.appContext.state.playerApp.getAPI().videoPlayer;
+        const ids = api.getAllPlayerSessionIds();
+        if (ids && ids.length) {
+          const player = api.getVideoPlayerBySessionId(ids[0]);
+          if (player && player.seek) {
+            player.seek(Math.round(sec * 1000));
+            return;
+          }
+        }
+      }
+    } catch {}
+    v.currentTime = sec;
+  }
+
+  window.__tgOttSyncRemote = (action, pos, isPlaying, targetUrl) => {
+    suppress(1300);
+    if (targetUrl && /\/watch\//i.test(targetUrl) && location.href.split('?')[0] !== targetUrl.split('?')[0]) {
+      location.href = targetUrl;
+      return;
+    }
+    const v = document.querySelector('video');
+    if (!v) return;
+    if (Number.isFinite(pos) && Math.abs((v.currentTime || 0) - pos) > 1.2) {
+      seekVideo(v, pos);
+    }
+    if (isPlaying && v.paused) {
+      v.play().catch(() => {});
+    } else if (!isPlaying && !v.paused) {
+      v.pause();
+    }
+  };
+
+  function bindVideo(v) {
+    if (!v || v.__tgBound) return;
+    v.__tgBound = true;
+    hookedVideo = v;
+    v.addEventListener('play', () => {
+      if (Date.now() < suppressUntil) return;
+      sendEvent('play', v);
+    });
+    v.addEventListener('pause', () => {
+      if (Date.now() < suppressUntil || v.seeking) return;
+      sendEvent('pause', v);
+    });
+    v.addEventListener('seeked', () => {
+      if (Date.now() < suppressUntil) return;
+      sendEvent('seek', v);
+    });
+  }
+
+  setInterval(() => {
+    if (location.href !== lastUrl) {
+      lastUrl = location.href;
+      if (/\/watch\/|\/detail\//i.test(lastUrl)) {
+        sendEvent('', document.querySelector('video'));
+      }
+    }
+    const v = document.querySelector('video');
+    if (v && v !== hookedVideo) {
+      bindVideo(v);
+    }
+  }, 700);
+})();
+"""
+
+
+class OttApi:
+    def __init__(self, main_win: webview.Window) -> None:
+        self._main_win = main_win
+
+    def ott_event(self, action: str, pos: float, is_playing: bool, url: str, title: str) -> None:
+        payload = json.dumps({
+            "action": action,
+            "time": pos,
+            "isPlaying": bool(is_playing),
+            "url": url,
+            "title": title,
+        })
+        try:
+            self._main_win.evaluate_js(
+                f"window.__tgHandleOttLocalEvent && window.__tgHandleOttLocalEvent({payload});"
+            )
+        except Exception:
+            pass
+
+
+class MainApi:
+    def __init__(self) -> None:
+        self._main_win: webview.Window | None = None
+        self._ott_win: webview.Window | None = None
+
+    def is_desktop(self) -> bool:
+        return True
+
+    def open_ott(self, platform: str, url: str) -> bool:
+        if not self._main_win:
+            return False
+        titles = {
+            "netflix": "TwoGether — Netflix",
+            "prime": "TwoGether — Prime Video",
+            "hotstar": "TwoGether — JioHotstar",
+        }
+        win_title = titles.get(platform, "TwoGether — Streaming")
+
+        def _inject() -> None:
+            if self._ott_win:
+                attach_native_permissions(self._ott_win)
+                try:
+                    self._ott_win.evaluate_js(OTT_SYNC_JS)
+                except Exception:
+                    pass
+
+        if self._ott_win is not None:
+            try:
+                self._ott_win.set_title(win_title)
+                self._ott_win.load_url(url)
+                self._ott_win.show()
+                _inject()
+                return True
+            except Exception:
+                self._ott_win = None
+
+        ow, oh, ox, oy = get_centered_rect(1260, 780)
+        ott_api = OttApi(self._main_win)
+        ott_win = webview.create_window(
+            win_title,
+            url=url,
+            js_api=ott_api,
+            width=ow,
+            height=oh,
+            x=ox,
+            y=oy,
+            min_size=(800, 540),
+            background_color="#07060b",
+            text_select=True,
+        )
+        self._ott_win = ott_win
+
+        def _on_ott_loaded() -> None:
+            _inject()
+
+        def _on_ott_closed() -> None:
+            self._ott_win = None
+
+        ott_win.events.loaded += _on_ott_loaded
+        ott_win.events.closed += _on_ott_closed
+        _inject()
+        return True
+
+    def ott_sync_remote(self, action: str, pos: float, is_playing: bool, url: str) -> None:
+        if not self._ott_win:
+            return
+        try:
+            js_call = (
+                "window.__tgOttSyncRemote && window.__tgOttSyncRemote("
+                f"{json.dumps(action)}, {float(pos)}, {json.dumps(bool(is_playing))}, {json.dumps(url)});"
+            )
+            self._ott_win.evaluate_js(js_call)
+        except Exception:
+            pass
+
+    def close_ott(self) -> None:
+        if self._ott_win:
+            try:
+                self._ott_win.destroy()
+            except Exception:
+                pass
+            self._ott_win = None
+
+
 class SplashApi:
     def __init__(self, initial_mode: str) -> None:
         self._mode = initial_mode
@@ -468,9 +667,11 @@ def main() -> None:
     )
     api._splash_win = splash
 
+    main_api = MainApi()
     main_win = webview.create_window(
         "TwoGether — Private Cinema",
         html="<html><body style='margin:0;background:#07060b;'></body></html>",
+        js_api=main_api,
         width=mw_w,
         height=mw_h,
         x=mw_x,
@@ -480,9 +681,11 @@ def main() -> None:
         background_color="#07060b",
         text_select=True,
     )
+    main_api._main_win = main_win
 
     def on_main_closed() -> None:
         api._cancelled = True
+        main_api.close_ott()
 
     main_win.events.closed += on_main_closed
 

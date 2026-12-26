@@ -438,7 +438,45 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 10px;
   min-width: 0;
+}
+
+.view-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--border);
+}
+
+.view-tab {
+  appearance: none;
+  border: none;
+  border-radius: 999px;
+  padding: 5px 12px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.view-tab:hover {
+  color: var(--text);
+}
+
+.view-tab.active {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(244, 63, 94, 0.42);
 }
 
 .nav-divider {
@@ -742,26 +780,184 @@ body {
   background: rgba(255, 255, 255, 0.14);
 }
 
-/* Official Empty Stage */
+/* Spacious Watch Hub & OTT Active Stage */
 .empty-stage {
   position: absolute;
   inset: 0;
   z-index: 15;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: radial-gradient(circle at top center, rgba(244, 63, 94, 0.1), rgba(5, 4, 9, 0.97));
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 26px 28px;
+  background: radial-gradient(circle at top center, rgba(244, 63, 94, 0.13), rgba(9, 8, 15, 0.97) 58%), #09080f;
   overflow-y: auto;
 }
 
-.empty-card {
+.hub-shell {
   width: 100%;
-  max-width: 560px;
-  background: linear-gradient(180deg, rgba(22, 18, 33, 0.92), rgba(13, 10, 20, 0.96));
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 22px;
+  max-width: 820px;
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.hub-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hub-head h2 {
+  margin: 0;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+.hub-top-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 12px;
+}
+
+.hub-top-grid .hero-source-card {
+  margin-bottom: 0;
+}
+
+.hub-link-card {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 9px;
+}
+
+.hub-link-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.hub-section-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.hub-pill-note {
+  letter-spacing: 0.02em;
+  font-weight: 600;
+  font-size: 10.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.12);
+  color: #6ee7b7;
+}
+
+.ott-platform-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.ott-brand-card {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text);
+  border-radius: 14px;
+  padding: 13px 14px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: transform 0.14s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.ott-brand-card:hover {
+  transform: translateY(-2px);
+  background: rgba(255, 255, 255, 0.075);
+  border-color: var(--border-hover);
+}
+
+.ott-brand-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  font-weight: 800;
+  font-size: 15px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.ott-brand-card.netflix .ott-brand-badge { background: linear-gradient(135deg, #e50914, #b91c1c); }
+.ott-brand-card.prime .ott-brand-badge { background: linear-gradient(135deg, #00a8e1, #0284c7); }
+.ott-brand-card.hotstar .ott-brand-badge { background: linear-gradient(135deg, #2563eb, #1d4ed8); }
+.ott-brand-card.guide .ott-brand-badge { background: rgba(255, 255, 255, 0.12); color: var(--text-soft); }
+
+.ott-brand-card strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ott-brand-card span:not(.ott-brand-badge) {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.secondary-sources.four-col-wide {
+  grid-template-columns: repeat(4, 1fr);
+  margin-bottom: 0;
+}
+
+.ott-active-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(circle at center, rgba(244, 63, 94, 0.14), rgba(6, 5, 11, 0.96));
+}
+
+.ott-active-card {
+  max-width: 440px;
+  width: 100%;
+  text-align: center;
   padding: 28px;
-  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  border-radius: 20px;
+  background: rgba(18, 16, 26, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.ott-active-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+@media (max-width: 960px) {
+  .hub-top-grid,
+  .ott-platform-grid,
+  .secondary-sources.four-col-wide {
+    grid-template-columns: 1fr;
+  }
 }
 
 .empty-kicker {

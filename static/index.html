@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=15" />
+  <link rel="stylesheet" href="/static/styles.css?v=16" />
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true">
@@ -160,6 +160,17 @@
       </div>
 
       <div class="topbar-center">
+        <div class="view-tabs" role="tablist" aria-label="Workspace views">
+          <button id="tabWatchHubBtn" type="button" class="view-tab active" role="tab" aria-selected="true">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span>Watch Hub</span>
+          </button>
+          <button id="tabCinemaBtn" type="button" class="view-tab" role="tab" aria-selected="false">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9Z"/></svg>
+            <span>Theater</span>
+          </button>
+        </div>
+
         <div id="partnerStatusPill" class="partner-pill">
           <span id="partnerNamesText">Waiting for your partner…</span>
           <span id="mediaMatchBadge" class="match-badge hidden"></span>
@@ -170,11 +181,6 @@
         <button id="hostPickBtn" class="btn btn-primary" title="Play any MKV / MP4 / 10-bit movie directly from Host PC">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 9h5M17 9h5M2 15h5M17 15h5"/></svg>
           <span>Open Movie</span>
-        </button>
-
-        <button id="openSourcesHubBtn" type="button" class="btn btn-soft" title="Open sources, YouTube / Drive links, converter, OTT &amp; subtitles">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-          <span>Sources</span>
         </button>
 
         <button id="toggleCallBtn" class="btn btn-soft" title="Start voice &amp; video call">
@@ -230,30 +236,88 @@
             </button>
           </div>
 
-          <!-- Official Theater Empty State -->
-          <div id="emptyStage" class="empty-stage">
-            <div class="empty-card">
-              <div class="empty-card-head">
-                <div class="empty-kicker">SCREENING SOURCE</div>
-                <button id="closeSourcesHubBtn" type="button" class="btn btn-ghost btn-xs hidden">✕ Back to Movie</button>
+          <!-- Synced OTT Active Card -->
+          <div id="ottActiveBanner" class="ott-active-stage hidden">
+            <div class="ott-active-card">
+              <div class="empty-kicker">STREAMING WATCH PARTY</div>
+              <h2 id="ottActiveTitle">Netflix Watch Party Active</h2>
+              <p id="ottActiveDesc" class="empty-lead">Playback stays synced with your room while you talk and chat here.</p>
+              <div class="ott-active-actions">
+                <button id="reopenOttWinBtn" type="button" class="btn btn-primary">Open Synced Window</button>
+                <button id="ottBackHubBtn" type="button" class="btn btn-soft">Switch Movie</button>
               </div>
-              <h2>Choose how you want to watch</h2>
-              <p class="empty-lead">
-                Stream a downloaded movie straight from the host computer, sync local files on both devices, or paste a YouTube link.
-              </p>
+            </div>
+          </div>
 
-              <button id="hostPickHeroBtn" class="hero-source-card">
-                <span class="hero-source-icon">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 9h5M17 9h5M2 15h5M17 15h5"/></svg>
-                </span>
-                <span class="hero-source-body">
-                  <strong>Open Movie on Host PC</strong>
-                  <span>Supports MKV, 10-bit HEVC, MP4 &amp; AVI with automatic subtitles</span>
-                </span>
-                <span class="hero-source-cta">Select File →</span>
-              </button>
+          <!-- Spacious Watch Hub View -->
+          <div id="emptyStage" class="empty-stage">
+            <div class="hub-shell">
+              <div class="hub-head">
+                <div>
+                  <div class="empty-kicker">WATCH HUB</div>
+                  <h2>Choose your screening</h2>
+                </div>
+                <button id="closeSourcesHubBtn" type="button" class="btn btn-ghost btn-xs hidden">✕ Back to Theater</button>
+              </div>
 
-              <div class="secondary-sources four-col">
+              <div class="hub-top-grid">
+                <button id="hostPickHeroBtn" class="hero-source-card">
+                  <span class="hero-source-icon">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 9h5M17 9h5M2 15h5M17 15h5"/></svg>
+                  </span>
+                  <span class="hero-source-body">
+                    <strong>Open Movie on Host PC</strong>
+                    <span>MKV, 10-bit HEVC, Dual Audio &amp; Auto Subs</span>
+                  </span>
+                  <span class="hero-source-cta">Select →</span>
+                </button>
+
+                <div class="hub-link-card">
+                  <div class="hub-link-label">Paste Any Link (YouTube, Google Drive, Dropbox, .MP4)</div>
+                  <div class="url-input-row">
+                    <input id="videoUrlInput" type="url" placeholder="https://youtube.com/... or Google Drive link" />
+                    <button id="loadUrlBtn" type="button" class="btn btn-primary btn-xs">Load</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="hub-section-label">STREAMING PLATFORMS <span class="hub-pill-note">Inbuilt zero-extension sync inside TwoGether App</span></div>
+              <div class="ott-platform-grid">
+                <button id="ottNetflixBtn" type="button" class="ott-brand-card netflix">
+                  <span class="ott-brand-badge">N</span>
+                  <div>
+                    <strong>Netflix</strong>
+                    <span>Built-in sync</span>
+                  </div>
+                </button>
+
+                <button id="ottPrimeBtn" type="button" class="ott-brand-card prime">
+                  <span class="ott-brand-badge">P</span>
+                  <div>
+                    <strong>Prime Video</strong>
+                    <span>Built-in sync</span>
+                  </div>
+                </button>
+
+                <button id="ottHotstarBtn" type="button" class="ott-brand-card hotstar">
+                  <span class="ott-brand-badge">H</span>
+                  <div>
+                    <strong>JioHotstar</strong>
+                    <span>Built-in sync</span>
+                  </div>
+                </button>
+
+                <button id="openOttModalInlineBtn" type="button" class="ott-brand-card guide">
+                  <span class="ott-brand-badge">+</span>
+                  <div>
+                    <strong>Browser Guide</strong>
+                    <span>Teleparty / Web</span>
+                  </div>
+                </button>
+              </div>
+
+              <div class="hub-section-label">LOCAL TOOLS</div>
+              <div class="secondary-sources four-col-wide">
                 <button id="pickMovieHeroBtn" class="source-tile">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M13 2v7h7"/></svg>
                   <strong>Local File Sync</strong>
@@ -290,17 +354,6 @@
               </div>
 
               <div id="videoErrorBox" class="video-error-box hidden"></div>
-
-              <div class="url-bar-wrap">
-                <div class="url-input-row">
-                  <input id="videoUrlInput" type="url" placeholder="Paste YouTube, Google Drive, Dropbox, or direct .mp4 URL…" />
-                  <button id="loadUrlBtn" type="button" class="btn btn-soft">Load Link</button>
-                </div>
-                <div class="ott-inline-tip">
-                  <span>Or drag &amp; drop a file here · Watching Netflix, Prime, or Hotstar?</span>
-                  <button type="button" id="openOttModalInlineBtn" class="link-btn">Open Streaming Guide</button>
-                </div>
-              </div>
             </div>
           </div>
 
@@ -519,6 +572,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
-  <script src="/static/app.js?v=15"></script>
+  <script src="/static/app.js?v=16"></script>
 </body>
 </html>

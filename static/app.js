@@ -50,8 +50,17 @@
   const startVoiceCallBtn = document.getElementById('startVoiceCallBtn');
   const startVideoCallBtn = document.getElementById('startVideoCallBtn');
   const installAppBtn = document.getElementById('installAppBtn');
-  const openSourcesHubBtn = document.getElementById('openSourcesHubBtn');
+  const tabWatchHubBtn = document.getElementById('tabWatchHubBtn');
+  const tabCinemaBtn = document.getElementById('tabCinemaBtn');
   const closeSourcesHubBtn = document.getElementById('closeSourcesHubBtn');
+  const ottNetflixBtn = document.getElementById('ottNetflixBtn');
+  const ottPrimeBtn = document.getElementById('ottPrimeBtn');
+  const ottHotstarBtn = document.getElementById('ottHotstarBtn');
+  const ottActiveBanner = document.getElementById('ottActiveBanner');
+  const ottActiveTitle = document.getElementById('ottActiveTitle');
+  const ottActiveDesc = document.getElementById('ottActiveDesc');
+  const reopenOttWinBtn = document.getElementById('reopenOttWinBtn');
+  const ottBackHubBtn = document.getElementById('ottBackHubBtn');
   const theaterBtn = document.getElementById('theaterBtn');
   const toggleChatBtn = document.getElementById('toggleChatBtn');
   const unreadBadge = document.getElementById('unreadBadge');
@@ -205,23 +214,92 @@
     }
   });
 
-  openSourcesHubBtn?.addEventListener('click', () => {
-    if (!state.mediaLoaded) {
-      emptyStage.classList.remove('hidden');
-      closeSourcesHubBtn?.classList.add('hidden');
-      return;
+  function setStageView(view) {
+    const isHub = view === 'hub';
+    emptyStage.classList.toggle('hidden', !isHub);
+    tabWatchHubBtn?.classList.toggle('active', isHub);
+    tabWatchHubBtn?.setAttribute('aria-selected', isHub ? 'true' : 'false');
+    tabCinemaBtn?.classList.toggle('active', !isHub);
+    tabCinemaBtn?.setAttribute('aria-selected', !isHub ? 'true' : 'false');
+    closeSourcesHubBtn?.classList.toggle('hidden', !(isHub && state.mediaLoaded));
+  }
+
+  tabWatchHubBtn?.addEventListener('click', () => setStageView('hub'));
+  tabCinemaBtn?.addEventListener('click', () => setStageView('cinema'));
+  closeSourcesHubBtn?.addEventListener('click', () => setStageView('cinema'));
+  ottBackHubBtn?.addEventListener('click', () => setStageView('hub'));
+
+  const OTT_DEFAULTS = {
+    netflix: { name: 'Netflix', url: 'https://www.netflix.com' },
+    prime: { name: 'Prime Video', url: 'https://www.primevideo.com' },
+    hotstar: { name: 'JioHotstar', url: 'https://www.hotstar.com' },
+  };
+
+  function openOttPlatform(platform, customUrl = null) {
+    const info = OTT_DEFAULTS[platform] || OTT_DEFAULTS.netflix;
+    const url = customUrl || info.url;
+    if (window.pywebview?.api?.open_ott) {
+      window.pywebview.api.open_ott(platform, url);
+      sendWs({
+        type: 'set_url_media',
+        url,
+        kind: 'ott',
+        videoId: platform,
+        title: `${info.name} Watch Party`,
+      });
+    } else {
+      openOttModal();
+      showToast(`Inbuilt ${info.name} sync works inside TwoGether.exe — or use Teleparty/Flickcall here`);
     }
-    const opening = emptyStage.classList.contains('hidden');
-    emptyStage.classList.toggle('hidden', !opening);
-    openSourcesHubBtn.classList.toggle('active', opening);
-    closeSourcesHubBtn?.classList.toggle('hidden', !opening);
+  }
+
+  ottNetflixBtn?.addEventListener('click', () => openOttPlatform('netflix'));
+  ottPrimeBtn?.addEventListener('click', () => openOttPlatform('prime'));
+  ottHotstarBtn?.addEventListener('click', () => openOttPlatform('hotstar'));
+
+  reopenOttWinBtn?.addEventListener('click', () => {
+    const platform = state.ottPlatform || 'netflix';
+    const url = state.ottUrl || OTT_DEFAULTS[platform]?.url || 'https://www.netflix.com';
+    if (window.pywebview?.api?.open_ott) {
+      window.pywebview.api.open_ott(platform, url);
+    } else {
+      openOttModal();
+    }
   });
 
-  closeSourcesHubBtn?.addEventListener('click', () => {
-    emptyStage.classList.add('hidden');
-    openSourcesHubBtn?.classList.remove('active');
-    closeSourcesHubBtn.classList.add('hidden');
-  });
+  window.__tgHandleOttLocalEvent = (ev) => {
+    if (!ev || state.playerMode !== 'ott') return;
+    if (ev.url && ev.url !== state.ottUrl && /\/watch\/|\/detail\//i.test(ev.url)) {
+      state.ottUrl = ev.url;
+      sendWs({
+        type: 'set_url_media',
+        url: ev.url,
+        kind: 'ott',
+        videoId: state.ottPlatform || 'netflix',
+        title: ev.title || `${OTT_DEFAULTS[state.ottPlatform]?.name || 'Streaming'} Watch Party`,
+      });
+      return;
+    }
+    if (ev.action) {
+      const pos = Number.isFinite(ev.time) ? ev.time : 0;
+      const isPlaying = !!ev.isPlaying;
+      state.playback = {
+        isPlaying,
+        position: pos,
+        playbackRate: 1,
+        updatedAt: Date.now() + state.clockOffsetMs,
+        updatedBy: state.youId,
+      };
+      sendWs({
+        type: 'playback_update',
+        action: ev.action,
+        position: pos,
+        playbackRate: 1,
+        isPlaying,
+      });
+      setSyncBadge('synced', isPlaying ? 'OTT Synced' : 'OTT Paused');
+    }
+  };
 
   async function requestWakeLock() {
     if (!('wakeLock' in navigator) || state.wakeLock) return;
@@ -825,6 +903,16 @@
       return;
     }
 
+    if (state.playerMode === 'ott') {
+      if (pb.isPlaying) {
+        setSyncBadge('synced', actorName ? `OTT Playing (${actorName})` : 'OTT Synced');
+      } else {
+        setSyncBadge('synced', actorName ? `OTT Paused by ${actorName}` : 'OTT Paused');
+      }
+      window.pywebview?.api?.ott_sync_remote?.(action || 'sync', target, !!pb.isPlaying, state.ottUrl || '');
+      return;
+    }
+
     suppressLocal(650);
 
     const dur = getPlayerDuration();
@@ -903,7 +991,17 @@
     const dur = getPlayerDuration();
 
     if (absDiff > 2.5) {
-      suppressLocal(650);
+      if (state.playerMode === 'ott') {
+      if (pb.isPlaying) {
+        setSyncBadge('synced', actorName ? `OTT Playing (${actorName})` : 'OTT Synced');
+      } else {
+        setSyncBadge('synced', actorName ? `OTT Paused by ${actorName}` : 'OTT Paused');
+      }
+      window.pywebview?.api?.ott_sync_remote?.(action || 'sync', target, !!pb.isPlaying, state.ottUrl || '');
+      return;
+    }
+
+    suppressLocal(650);
       if (!dur || target <= dur) {
         setPlayerTime(target);
       }
@@ -983,6 +1081,16 @@
       movieVideo.play().catch(() => {});
       return;
     }
+    if (state.playerMode === 'ott') {
+      if (pb.isPlaying) {
+        setSyncBadge('synced', actorName ? `OTT Playing (${actorName})` : 'OTT Synced');
+      } else {
+        setSyncBadge('synced', actorName ? `OTT Paused by ${actorName}` : 'OTT Paused');
+      }
+      window.pywebview?.api?.ott_sync_remote?.(action || 'sync', target, !!pb.isPlaying, state.ottUrl || '');
+      return;
+    }
+
     suppressLocal(650);
     if (state.playerMode === 'video') {
       movieVideo.muted = false;
@@ -1306,11 +1414,40 @@
 
   function loadSharedUrlMedia(media, initialPlayback = null) {
     if (!media?.url) return;
+    if (media.kind === 'ott') {
+      destroyHls();
+      destroyYouTube();
+      ottActiveBanner?.classList.add('hidden');
+      state.playerMode = 'ott';
+      state.mediaLoaded = true;
+      state.ottPlatform = media.videoId || 'netflix';
+      state.ottUrl = media.url;
+      state.mediaName = media.title || 'Streaming Watch Party';
+      state.mediaDuration = null;
+      audioTrackSelect.classList.add('hidden');
+      subTrackSelect.classList.add('hidden');
+      resumeMovieBtn.classList.add('hidden');
+      movieVideo.classList.add('hidden');
+      ottActiveTitle.textContent = state.mediaName;
+      ottActiveDesc.textContent = window.pywebview?.api?.open_ott
+        ? 'Your built-in streaming window stays synced with the room.'
+        : 'Open this link in TwoGether.exe (or use Teleparty/Flickcall) to sync playback.';
+      ottActiveBanner?.classList.remove('hidden');
+      localFileLabel.textContent = `📺 ${state.mediaName}`;
+      setSyncBadge('synced', 'OTT Ready');
+      setStageView('cinema');
+      if (window.pywebview?.api?.open_ott && /\/watch\//i.test(media.url)) {
+        window.pywebview.api.open_ott(state.ottPlatform, media.url);
+      }
+      return;
+    }
+    ottActiveBanner?.classList.add('hidden');
     if (media.kind === 'youtube' && media.videoId) {
       audioTrackSelect.classList.add('hidden');
       subTrackSelect.classList.add('hidden');
       loadYouTubeVideo(media.videoId, media.title, initialPlayback);
       offerResumePrompt(media.title, media.resumePosition);
+      setStageView('cinema');
     } else {
       audioTrackSelect.classList.add('hidden');
       subTrackSelect.classList.add('hidden');
@@ -1344,11 +1481,12 @@
     state.mediaDuration = stream.duration || null;
 
     ytPlayerContainer.classList.add('hidden');
+    ottActiveBanner?.classList.add('hidden');
     movieVideo.classList.remove('hidden');
     movieVideo.srcObject = null;
     movieVideo.muted = false;
     movieVideo.controls = true;
-    emptyStage.classList.add('hidden');
+    setStageView('cinema');
     localFileLabel.textContent = `🎞️ ${stream.name}`;
     setSyncBadge('adjusting', 'Connecting stream…');
 
@@ -1452,10 +1590,12 @@
     state.mediaSize = size;
     state.mediaDuration = null;
 
+    ottActiveBanner?.classList.add('hidden');
+    movieVideo.classList.remove('hidden');
     movieVideo.srcObject = null;
     movieVideo.muted = false;
     movieVideo.controls = true;
-    emptyStage.classList.add('hidden');
+    setStageView('cinema');
     localFileLabel.textContent = `${isLocal ? '🎬' : '🔗'} ${displayName}`;
     setSyncBadge('adjusting', 'Loading video…');
 
