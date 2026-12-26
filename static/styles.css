@@ -578,18 +578,18 @@ body {
   padding: 0 4px;
 }
 
-/* Workspace + Left Studio Dock */
+/* Workspace */
 .workspace {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 56px 1fr 332px;
-  gap: 10px;
-  padding: 10px;
+  grid-template-columns: 1fr 332px;
+  gap: 12px;
+  padding: 12px;
 }
 
 .workspace.chat-collapsed {
-  grid-template-columns: 56px 1fr;
+  grid-template-columns: 1fr;
 }
 
 .workspace.chat-collapsed .chat-sidebar {
@@ -599,15 +599,6 @@ body {
 .workspace.theater-mode {
   padding: 0;
   gap: 0;
-  grid-template-columns: 1fr 332px;
-}
-
-.workspace.theater-mode.chat-collapsed {
-  grid-template-columns: 1fr;
-}
-
-.workspace.theater-mode .studio-dock {
-  display: none;
 }
 
 .workspace.theater-mode .stage-container {
@@ -615,72 +606,11 @@ body {
   border: none;
 }
 
-.studio-dock {
+.empty-card-head {
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 6px;
-  border-radius: var(--radius);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  backdrop-filter: blur(18px);
-}
-
-.dock-group {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-
-.dock-btn {
-  position: relative;
-  appearance: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text-muted);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.14s ease;
-}
-
-.dock-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.14);
-  color: var(--text);
-  transform: translateY(-1px);
-}
-
-.dock-btn.active {
-  background: rgba(244, 63, 94, 0.2);
-  border-color: rgba(244, 63, 94, 0.45);
-  color: #fda4af;
-}
-
-@media (min-width: 961px) {
-  .dock-btn[data-tip]:hover::after {
-    content: attr(data-tip);
-    position: absolute;
-    left: calc(100% + 10px);
-    top: 50%;
-    transform: translateY(-50%);
-    white-space: nowrap;
-    padding: 5px 10px;
-    border-radius: 8px;
-    background: #171622;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    color: var(--text);
-    font-size: 11.5px;
-    font-weight: 600;
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
-    z-index: 70;
-    pointer-events: none;
-  }
+  gap: 10px;
 }
 
 /* Stage */
@@ -1640,34 +1570,14 @@ body {
 
   .workspace {
     grid-template-columns: 1fr;
-    grid-template-rows: auto 46% 1fr;
+    grid-template-rows: 52% 1fr;
     padding: 6px;
     gap: 6px;
   }
 
   .workspace.chat-collapsed {
     grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
-  }
-
-  .studio-dock {
-    flex-direction: row;
-    justify-content: center;
-    padding: 6px 10px;
-    gap: 8px;
-    height: 48px;
-    overflow-x: auto;
-  }
-
-  .dock-group {
-    flex-direction: row;
-    gap: 8px;
-  }
-
-  .dock-btn {
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
+    grid-template-rows: 1fr;
   }
 
   .topbar {

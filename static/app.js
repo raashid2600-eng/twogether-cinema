@@ -25,7 +25,6 @@
   const hostPickBtn = document.getElementById('hostPickBtn');
   const hostPickHeroBtn = document.getElementById('hostPickHeroBtn');
   const hostConvertBtn = document.getElementById('hostConvertBtn');
-  const hostConvertTopBtn = document.getElementById('hostConvertTopBtn');
   const convertProgressBox = document.getElementById('convertProgressBox');
   const convertProgressLabel = document.getElementById('convertProgressLabel');
   const convertProgressPct = document.getElementById('convertProgressPct');
@@ -34,24 +33,21 @@
   const closeConvertModalBtn = document.getElementById('closeConvertModalBtn');
   const uploadConvertBtn = document.getElementById('uploadConvertBtn');
   const convertFileInput = document.getElementById('convertFileInput');
-  const pickMovieTopBtn = document.getElementById('pickMovieTopBtn');
   const pickMovieHeroBtn = document.getElementById('pickMovieHeroBtn');
-  const ottSyncBtn = document.getElementById('ottSyncBtn');
   const openOttModalInlineBtn = document.getElementById('openOttModalInlineBtn');
   const ottModal = document.getElementById('ottModal');
   const closeOttModalBtn = document.getElementById('closeOttModalBtn');
   const ottRoomCode = document.getElementById('ottRoomCode');
   const ytPlayerContainer = document.getElementById('ytPlayerContainer');
-  const shareScreenBtn = document.getElementById('shareScreenBtn');
   const shareScreenLabel = document.getElementById('shareScreenLabel');
   const shareScreenHeroBtn = document.getElementById('shareScreenHeroBtn');
-  const pickSubBtn = document.getElementById('pickSubBtn');
   const pickSubHeroBtn = document.getElementById('pickSubHeroBtn');
   const videoErrorBox = document.getElementById('videoErrorBox');
   const toggleCallBtn = document.getElementById('toggleCallBtn');
   const callBtnLabel = document.getElementById('callBtnLabel');
   const installAppBtn = document.getElementById('installAppBtn');
   const openSourcesHubBtn = document.getElementById('openSourcesHubBtn');
+  const closeSourcesHubBtn = document.getElementById('closeSourcesHubBtn');
   const theaterBtn = document.getElementById('theaterBtn');
   const toggleChatBtn = document.getElementById('toggleChatBtn');
   const unreadBadge = document.getElementById('unreadBadge');
@@ -208,11 +204,19 @@
   openSourcesHubBtn?.addEventListener('click', () => {
     if (!state.mediaLoaded) {
       emptyStage.classList.remove('hidden');
+      closeSourcesHubBtn?.classList.add('hidden');
       return;
     }
-    const isHidden = emptyStage.classList.contains('hidden');
-    emptyStage.classList.toggle('hidden', !isHidden);
-    openSourcesHubBtn.classList.toggle('active', isHidden);
+    const opening = emptyStage.classList.contains('hidden');
+    emptyStage.classList.toggle('hidden', !opening);
+    openSourcesHubBtn.classList.toggle('active', opening);
+    closeSourcesHubBtn?.classList.toggle('hidden', !opening);
+  });
+
+  closeSourcesHubBtn?.addEventListener('click', () => {
+    emptyStage.classList.add('hidden');
+    openSourcesHubBtn?.classList.remove('active');
+    closeSourcesHubBtn.classList.add('hidden');
   });
 
   async function requestWakeLock() {
@@ -1628,9 +1632,7 @@
     if (act === 'convert') triggerConvertFlow();
   });
 
-  [hostConvertBtn, hostConvertTopBtn].forEach((btn) =>
-    btn.addEventListener('click', triggerConvertFlow)
-  );
+  hostConvertBtn.addEventListener('click', triggerConvertFlow);
 
   closeConvertModalBtn.addEventListener('click', () => convertModal.classList.add('hidden'));
   convertModal.addEventListener('click', (e) => {
@@ -1663,9 +1665,7 @@
     ottModal.classList.remove('hidden');
   }
 
-  [ottSyncBtn, openOttModalInlineBtn].forEach((btn) =>
-    btn.addEventListener('click', openOttModal)
-  );
+  openOttModalInlineBtn.addEventListener('click', openOttModal);
   closeOttModalBtn.addEventListener('click', () => ottModal.classList.add('hidden'));
   ottModal.addEventListener('click', (e) => {
     if (e.target === ottModal) ottModal.classList.add('hidden');
@@ -1709,12 +1709,8 @@
     })
   );
 
-  [pickMovieTopBtn, pickMovieHeroBtn].forEach((btn) =>
-    btn.addEventListener('click', () => movieFileInput.click())
-  );
-  [pickSubBtn, pickSubHeroBtn].forEach((btn) =>
-    btn.addEventListener('click', () => subFileInput.click())
-  );
+  pickMovieHeroBtn.addEventListener('click', () => movieFileInput.click());
+  pickSubHeroBtn.addEventListener('click', () => subFileInput.click());
 
   movieFileInput.addEventListener('change', (e) => {
     const file = e.target.files?.[0];
@@ -2228,7 +2224,7 @@
       movieVideo.controls = false;
       movieVideo.play().catch(() => {});
 
-      shareScreenBtn.classList.add('active');
+      shareScreenHeroBtn.classList.add('active');
       shareScreenLabel.textContent = 'Stop Stream';
       localFileLabel.textContent = '📺 Streaming your player';
       setSyncBadge('synced', 'Streaming Live');
@@ -2263,8 +2259,8 @@
     movieVideo.srcObject = null;
     movieVideo.muted = false;
     movieVideo.controls = true;
-    shareScreenBtn.classList.remove('active');
-    shareScreenLabel.textContent = 'Stream Player';
+    shareScreenHeroBtn.classList.remove('active');
+    shareScreenLabel.textContent = 'Stream Screen';
     if (!state.mediaLoaded) {
       emptyStage.classList.remove('hidden');
       localFileLabel.textContent = 'No movie loaded';
@@ -2318,13 +2314,11 @@
     }
   }
 
-  [shareScreenBtn, shareScreenHeroBtn].forEach((btn) =>
-    btn.addEventListener('click', () => {
-      if (state.sharingScreen) {
-        stopScreenShare(true);
-      } else {
-        startScreenShare();
-      }
-    })
-  );
+  shareScreenHeroBtn.addEventListener('click', () => {
+    if (state.sharingScreen) {
+      stopScreenShare(true);
+    } else {
+      startScreenShare();
+    }
+  });
 })();
