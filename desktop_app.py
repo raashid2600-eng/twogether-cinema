@@ -19,7 +19,6 @@ import urllib.request
 from pathlib import Path
 
 import webview
-import webview.menu as wm
 
 DEFAULT_ROOM = "MOON42"
 CLOUD_BASE_URL = "https://twogether-cinema-9ak0.onrender.com"
@@ -110,47 +109,7 @@ def main() -> None:
         }))
         sys.exit(0 if health else 1)
 
-    window_holder: dict[str, webview.Window] = {}
-
-    def navigate(url: str) -> None:
-        win = window_holder.get("win")
-        if win:
-            win.load_url(url)
-
-    def reload_current() -> None:
-        win = window_holder.get("win")
-        if win:
-            win.evaluate_js("window.location.reload()")
-
-    def quit_app() -> None:
-        win = window_holder.get("win")
-        if win:
-            win.destroy()
-
-    menu_items = [
-        wm.Menu(
-            "Cinema",
-            [
-                wm.MenuAction(
-                    "Open Public Funnel Room (MOON42)",
-                    lambda: navigate(f"{FUNNEL_BASE_URL}/?room={DEFAULT_ROOM}"),
-                ),
-                wm.MenuAction(
-                    "Open Local Host Room (MOON42)",
-                    lambda: navigate(f"{local_base}/?room={DEFAULT_ROOM}"),
-                ),
-                wm.MenuAction(
-                    "Open Cloud Theater (Online Render)",
-                    lambda: navigate(f"{CLOUD_BASE_URL}/?room={DEFAULT_ROOM}"),
-                ),
-                wm.MenuSeparator(),
-                wm.MenuAction("Reload Window", reload_current),
-                wm.MenuAction("Quit TwoGether", quit_app),
-            ],
-        )
-    ]
-
-    win = webview.create_window(
+    webview.create_window(
         "TwoGether — Private Cinema",
         url=target_url,
         width=1360,
@@ -158,9 +117,7 @@ def main() -> None:
         min_size=(940, 620),
         background_color="#07060b",
         text_select=True,
-        menu=menu_items,
     )
-    window_holder["win"] = win
 
     webview.start(
         gui="edgechromium",
